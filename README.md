@@ -2,6 +2,8 @@
 
 Kick the air and score on the screen. The camera sees your leg, the ball flies at the goal, and a goalkeeper tries to save it.
 
+**Play it: https://air-penalty.vercel.app**
+
 It runs in the browser: plain HTML, CSS and JavaScript, no build step. Body tracking is MediaPipe Pose Landmarker.
 
 ## Play
@@ -41,6 +43,10 @@ Then open the address it prints.
 | Colours and text size | top of `style.css` |
 
 `?seconds=90` in the address makes the round longer. `?engine=cpu` makes body tracking use the processor and not the graphics card.
+
+## Update the live site
+
+Push to the `main` branch. Vercel puts the new version online by itself.
 
 ## Files
 
