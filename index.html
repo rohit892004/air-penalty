@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Air Penalty</title>
+<meta name="description" content="Kick the air and score on the screen. Your camera sees your leg, the ball flies at the goal, and a goalkeeper tries to save it.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#120e18">
+<meta property="og:title" content="Air Penalty">
+<meta property="og:description" content="Kick the air and score on the screen. Can you beat the goalkeeper?">
+<meta property="og:type" content="website">
+<meta property="og:image" content="/assets/img/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/img/icon.png" type="image/png">
+<link rel="apple-touch-icon" href="assets/img/icon.png">
+<link rel="manifest" href="app.webmanifest">
+<link rel="preload" href="assets/fonts/barlow-condensed-latin-800-italic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="js/pitch.js">
+<link rel="modulepreload" href="js/game.js">
+<link rel="modulepreload" href="js/keeper.js">
+<link rel="modulepreload" href="js/scene.js">
+<link rel="modulepreload" href="js/kicks.js">
+<link rel="modulepreload" href="js/tracker.js">
+<link rel="modulepreload" href="js/sound.js">
+<link rel="modulepreload" href="js/debug.js">
+<script type="module" src="js/main.js"></script>
+</head>
+<body data-screen="start" data-camera="off">
+
+<canvas id="scene" role="img" aria-label="A football goal in a stadium, seen from the penalty spot"></canvas>
+
+<!-- start -->
+<main id="start">
+  <div class="title">
+    <h1>Air Penalty</h1>
+    <p>Kick the air. The camera sees your leg, and the ball flies at the goal.</p>
+  </div>
+
+  <div class="actions">
+    <p id="say" role="status"></p>
+    <div id="bar" hidden><i></i></div>
+    <p id="note">Stand 2 to 3 metres back<span>, so the camera sees you from head to feet</span>. The video stays on this device.</p>
+    <div class="spot">
+      <button id="other" class="plate" hidden>Other camera</button>
+      <button id="camera" class="main">Turn on the camera</button>
+      <button id="play" class="main" hidden>Start</button>
+      <button id="mouse" class="plate">Play with mouse</button>
+      <button id="off" class="plate" hidden>Camera off</button>
+    </div>
+  </div>
+
+  <div class="side left">
+    <button id="keeper" class="plate small" title="Key K">Goalkeeper: <b>on</b></button>
+    <button id="level" class="plate small" title="Key L">Level: <b>normal</b></button>
+    <p id="best"></p>
+  </div>
+  <div class="side right">
+    <button id="sound" class="plate small" title="Key M">Sound: <b>on</b></button>
+    <button id="full" class="plate small" title="Key F">Full screen</button>
+    <button id="debug" class="plate small" title="Key D">Test body tracking</button>
+  </div>
+</main>
+
+<!-- while playing -->
+<div id="hud">
+  <p class="name" aria-hidden="true">Air Penalty</p>
+  <div class="meter"><span>Prize meter</span><div id="meter"><i></i></div></div>
+  <p class="points"><b id="score">0</b> <span>points</span></p>
+  <p class="clock"><b id="clock">1:00</b></p>
+  <button id="stop" title="Stop the round (Esc)" aria-label="Stop the round"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16"/></svg></button>
+</div>
+<p id="hint" role="status" hidden></p>
+<p id="keeperline" hidden></p>
+
+<!-- after the round -->
+<section id="end" aria-label="Result" hidden>
+  <h2>Full time</h2>
+  <p class="big"><b id="final">0</b> points</p>
+  <p id="prize"></p>
+  <dl id="stats"></dl>
+  <p id="again" hidden>Raise one hand to play again</p>
+  <div class="row">
+    <button id="replay" class="main">Play again</button>
+    <button id="menu" class="plate">Menu</button>
+  </div>
+</section>
+
+<!-- debug while playing -->
+<aside id="mini" aria-label="Body tracking while you play" hidden>
+  <canvas id="m-cam"></canvas>
+  <div>
+    <p class="top"><b id="m-state"></b><span id="m-leg"></span></p>
+    <table><tbody id="m-rules"></tbody></table>
+    <p id="m-speed"></p>
+  </div>
+</aside>
+
+<!-- body tracking test -->
+<section id="test" aria-label="Body tracking test" hidden>
+  <header>
+    <h2>Body tracking test</h2>
+    <p id="t-state" role="status"></p>
+  </header>
+  <div class="t-cam">
+    <canvas id="t-cam"></canvas>
+    <div id="t-off"><p><b></b><span></span></p><button id="t-on" class="main">Turn on the camera</button></div>
+    <p id="t-tip" role="status"></p>
+  </div>
+  <figure class="t-graph">
+    <figcaption>Foot height, last 6 seconds <span class="c0">right leg</span> <span class="c1">left leg</span> <span class="limit"></span></figcaption>
+    <canvas id="t-graph"></canvas>
+  </figure>
+  <dl id="t-checks"></dl>
+  <div class="t-rules">
+    <table>
+      <thead><tr><th colspan="2">A kick needs all four at once</th><th class="c0" colspan="2">right leg</th><th class="c1" colspan="2">left leg</th></tr></thead>
+      <tbody id="t-rules"></tbody>
+    </table>
+    <p id="t-why">The last movement is explained here</p>
+  </div>
+  <figure class="t-side"><figcaption>From the side <span class="limit">screen is on the right</span></figcaption><canvas id="t-side"></canvas></figure>
+  <figure class="t-goal"><figcaption>Where your kicks go</figcaption><canvas id="t-goal"></canvas><p id="t-kick">Kick to see a dot here</p></figure>
+  <footer>
+    <button id="t-play" class="main">Play</button>
+    <button id="t-over" class="plate small">Play with debug view</button>
+    <button id="t-other" class="plate small">Other camera</button>
+    <span class="group"><button id="t-less" class="plate small" aria-label="Less sensitive">−</button><span>Sensitivity <b id="t-sens">1.0</b></span><button id="t-more" class="plate small" aria-label="More sensitive">+</button></span>
+    <button id="t-save" class="plate small">Save report</button>
+    <button id="t-back" class="plate small">Back</button>
+  </footer>
+</section>
+
+<p id="toast" role="status" hidden></p>
+<noscript><p id="hint">This game needs JavaScript. Please turn it on in your browser.</p></noscript>
+</body>
+</html>
