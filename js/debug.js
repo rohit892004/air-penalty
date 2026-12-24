@@ -103,12 +103,12 @@ export class Debug {
     if (tr.silent() > 1.2) return ['The camera sends no pictures. Check the cable, or try another camera', BAD];
     if (!tr.ready) return [`Loading body tracking, ${Math.round(tr.loading * 100)}%`, WARN];
     if (!tr.view) return ['Starting body tracking', WARN];
-    if (tr.light < 9) return ['The picture is black. Is the lens covered?', BAD];
+    if (tr.light < 4) return ['The picture is black. Is the lens covered?', BAD];
     if (!tr.bodySeen) return ['No body found. Stand in front of the camera, from head to feet in the picture', BAD];
     if (!tr.headSeen) return ['Your head is cut off. Tilt the camera up a little, or step back', BAD];
     if (!tr.feetSeen) return ['Your feet are cut off. Tilt the camera down a little, or step back', BAD];
-    if (tr.light < 48) return ['It is dark. More light makes tracking better', WARN];
-    if (tr.fps && tr.fps < 14) return ['Body tracking is slow here. Close other apps and browser tabs', WARN];
+    if (tr.light < 40) return ['It is dark. More light makes tracking better', WARN];
+    if (tr.fps && tr.fps < 9) return ['Body tracking is slow here. Close other apps and browser tabs', WARN];
     if (tr.distance() < .38) return ['You are far away. Come a little closer', WARN];
     if (tr.detector.events.slice(-5).filter(e => e.kind === 'no').length >= 3) return ['Kicks not counted? Press + a few times to make it easier', WARN];
     return ['All good. Kick the air!', GOOD];
@@ -125,7 +125,7 @@ export class Debug {
         const [r, l] = tr.feet;
         feet = r && l ? ['both seen', GOOD] : r ? ['only right', BAD] : l ? ['only left', BAD] : ['not seen', BAD];
         dist = far === null ? off : far >= .38 && far <= .92 ? ['good', GOOD] : far < .38 ? ['too far', WARN] : ['too near', WARN];
-        light = tr.light < 9 ? ['black picture', BAD] : tr.light < 48 ? ['dark', WARN] : ['good', GOOD];
+        light = tr.light < 4 ? ['black picture', BAD] : tr.light < 40 ? ['dark', WARN] : ['good', GOOD];
       }
     } else if (tr.problem) (tr.problem.code === 'load' || tr.problem.code === 'engine') ? mp = ['not working', BAD] : cam = ['not working', BAD];
     const snd = this.sound.on ? ['on', GOOD] : ['off', WARN];

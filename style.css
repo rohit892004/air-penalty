@@ -64,6 +64,9 @@ h1 { font-size: calc(var(--u) * 146); line-height: .84; text-transform: uppercas
 .spot .plate { font-size: max(16px, calc(var(--u) * 23)); }
 #mouse, #off { grid-column: 3; grid-row: 1; justify-self: start; }
 #other { grid-column: 1; grid-row: 1; justify-self: end; }
+/* what the camera sees. The frame turns green when the whole body is in the picture */
+#see { --shape: 1.333; --tall: calc(var(--u) * 276); --line: max(3px, calc(var(--u) * 5)); height: min(var(--tall), 90vw / var(--shape)); aspect-ratio: var(--shape); margin: var(--line); background: #08060c; border-radius: 3px; box-shadow: 0 0 0 var(--line) var(--warn); }
+#see.ok { box-shadow: 0 0 0 var(--line) var(--good); }
 #say { font-size: max(23px, calc(var(--u) * 46)); font-weight: 800; font-style: italic; line-height: 1.05; text-shadow: 0 .06em 0 rgb(12 8 18 / .75); text-wrap: balance; }
 #say:empty { display: none; }
 #say span { display: block; margin-top: .3em; font: 700 max(17px, calc(var(--u) * 25))/1.25 "Barlow Condensed", "Arial Narrow", sans-serif; }
@@ -209,6 +212,7 @@ body:not([data-screen="count"], [data-screen="play"]) #hud { display: none; }
   h1 { font-size: min(calc(var(--u) * 172), 12vh); line-height: .8; }
   .title p { max-width: 21em; font-size: max(17px, calc(var(--u) * 31)); text-wrap: balance; }
   .actions { bottom: calc(var(--u) * 22 + 118px + var(--b)); padding: 0 var(--gap); }
+  #see { --tall: clamp(110px, 80.8vh - 346px, 108vw); --tall: clamp(110px, 80.8dvh - 346px, 108vw); }
   .side { display: grid; bottom: calc(14px + var(--b)); gap: 9px; }
   .side.left #best { position: static; }
   .spot { grid-template-columns: 1fr 1fr; gap: 12px 14px; }
@@ -251,6 +255,7 @@ body:not([data-screen="count"], [data-screen="play"]) #hud { display: none; }
   .plate.small { font-size: calc(var(--u) * 19); }
   #note { font-size: calc(var(--u) * 19); }
   .actions { bottom: calc(var(--u) * 122 + var(--b)); }
+  #see { --tall: 48vh; }
 }
 @media (max-aspect-ratio: 1/1) and (max-height: 720px) { #note span { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

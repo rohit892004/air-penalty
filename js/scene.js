@@ -95,8 +95,8 @@ export class Scene {
   sceneUnits() { const v = this.view; this.ctx.setTransform(v.k, 0, 0, v.k, -v.x0 * v.k, -v.y0 * v.k); }
 
   // ------------------------------------------------------------------ one picture of the game
-  // outline: the player's shape or null. mirror: show it big in the goal (start screen). debug: draw the helper lines.
-  draw(game, dt, { outline = null, mirror = false, debug = false, seen = 0 } = {}) {
+  // outline: the player's shape or null. mirror: the camera picture stands in the goal (start screen). debug: draw the helper lines.
+  draw(game, dt, { outline = null, mirror = false, debug = false } = {}) {
     const g = this.ctx, b = game.ball;
     this.clock += dt;
     g.globalAlpha = 1;
@@ -113,8 +113,7 @@ export class Scene {
 
     if (game.state === 'start') {
       this.paste(this.frame);
-      if (mirror && outline) this.player(outline, CX, pt(0, 0, GOAL_Z)[1] + 6, 285, seen);
-      else if (game.keeperOn && !mirror) game.keeper.draw(g);
+      if (game.keeperOn && !mirror) game.keeper.draw(g);
       return;
     }
     const behind = b.p[2] > GOAL_Z + .02;

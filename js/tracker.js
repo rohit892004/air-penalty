@@ -2,7 +2,7 @@
 //
 // camera picture -> pose.js (body points) -> kicks.js (did the player kick?) -> the game asks popKick()
 
-import { ANKLES, KickDetector, RULES, checkBody } from './kicks.js';
+import { ANKLES, HIPS, KNEES, KickDetector, NOSE, RULES, SHOULDERS, checkBody } from './kicks.js';
 
 // The two big files, with their size in bytes for the progress bar. The browser keeps them after the first visit.
 const FILES = {
@@ -10,7 +10,11 @@ const FILES = {
   model: { url: new URL('../vendor/mediapipe-1.5.0/pose_model.bin', import.meta.url), size: 9397710, type: 'application/octet-stream' },
 };
 
+const DARK = 65;                                 // below this brightness (0..255) the pictures are made brighter
+const CHOICE = 'air-penalty-engine-2';           // where the browser keeps what works best here: GPU or CPU
+
 const now = () => performance.now() / 1000;
+const sleep = ms => new Promise(done => setTimeout(done, ms));
 const wait = (promise, seconds, message) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error(message)), seconds * 1000))]);
 const store = {
   get: k => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -41,6 +45,8 @@ export class Tracker {
     this.kicks = [];
     this.outlineId = 0;
     this.lightCtx = Object.assign(document.createElement('canvas'), { width: 32, height: 24 }).getContext('2d', { willReadFrequently: true });
+    this.lamp = document.createElement('canvas');
+    this.quiet = () => true;                      // the game says no while a round is running
     this.video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, autoplay: true });
     this.video.className = 'camera-feed';         // must be in the page, or some phones stop it
     this.video.setAttribute('aria-hidden', 'true');
@@ -56,10 +62,14 @@ export class Tracker {
     this.view = null;                             // newest picture with its points, for the debug screens
     this.fps = this.ms = this.delay = 0;
     this.light = 128;                             // average brightness 0..255
+    this.lightT = -9;
+    this.dark = false;
     this.lastPicture = now();
     this.stamps = [];
     this.lastSeen = 0;
-    this.handT = null;
+    this.goodT = this.handT = null;
+    this.search = false;                          // look for the body in the whole picture again
+    this.searches = 0;
     this.fresh = this.busy = false;
     this.frames = 0;
   }
@@ -98,7 +108,7 @@ export class Tracker {
   // Starts MediaPipe: graphics card first, then the processor. In a worker if the browser can do that.
   async openEngine() {
     const files = await this.download();
-    const wish = new URLSearchParams(location.search).get('engine')?.toUpperCase() ?? store.get('air-penalty-engine');
+    const wish = new URLSearchParams(location.search).get('engine')?.toUpperCase() ?? store.get(CHOICE);
     const order = this.badCard || wish === 'CPU' || (!wish && noGraphicsCard()) ? ['CPU', 'GPU'] : ['GPU', 'CPU'];
     let last;
     for (const Kind of [WorkerEngine, PageEngine]) for (const delegate of order) {
@@ -106,7 +116,7 @@ export class Tracker {
       try {
         await engine.open(files, delegate);
         this.setEngine(engine, delegate);
-        this.speed = wish ? null : { files, first: [] };          // still to check: is the graphics card really faster?
+        this.check = wish ? null : { files, ms: [], tries: 0 };   // still to check: is the graphics card fast and right?
         return;
       } catch (e) {
         last = e;
@@ -131,7 +141,7 @@ export class Tracker {
     this.crashT = now();
     this.badCard = this.delegate === 'GPU';
     this.busy = this.paused = this.ready = false;
-    this.speed = null;
+    this.check = null;
     this.engine?.close();
     this.engine = null;
     if (!again) return this.stop('crash', message);
@@ -153,37 +163,48 @@ export class Tracker {
     return true;
   }
 
-  // A graphics card without a good driver can be slower than the processor. Try both once and remember the winner.
-  async compareSpeed() {
-    const s = this.speed;
-    if (!s || this.delegate !== 'GPU') return;
-    s.first.push(this.lastMs);
-    if (s.first.length < 24 && !(s.first.length > 3 && Math.min(...s.first) > 150)) return;
-    this.speed = null;
-    this.paused = true;                           // no other work while the clock runs
-    const mid = list => [...list].sort((a, b) => a - b)[list.length >> 1];
-    const gpu = mid(s.first.slice(s.first.length > 12 ? 8 : 1));
-    if (gpu < 40) { this.paused = false; return store.set('air-penalty-engine', 'GPU'); }
-    const other = new this.engine.constructor(), picture = await createImageBitmap(this.video).catch(() => null);
+  // Without a good driver a graphics card can be slower than the processor, or find wrong body points.
+  // So once both look at the same picture, and the better one is remembered.
+  async compare() {
+    const c = this.check;
+    if (!c || this.delegate !== 'GPU' || c.other) return;
+    c.ms.push(this.lastMs);
+    const slow = c.ms.length > 3 && Math.min(...c.ms) > 150, seen = this.bodySeen && this.feetSeen;
+    if (!slow && (c.ms.length < (seen ? 24 : 90) || !this.quiet())) return;
+    const other = c.other = new this.engine.constructor(), engine = this.engine;
+    let picture = null;
     try {
-      await other.open(s.files, 'CPU');
-      const times = [];
-      for (let i = 0; i < 12 && picture; i++) times.push(await other.time(picture));
-      const cpu = mid(times.slice(4));
-      if (cpu < gpu * .85) {
-        const old = this.engine;
-        this.setEngine(other, 'CPU');
-        this.busy = false;
-        this.ms = cpu;
-        old.close();
-        store.set('air-penalty-engine', 'CPU');
-      } else other.close();
-    } catch { other.close(); } finally {
+      await other.open(c.files, 'CPU');                       // meanwhile the game goes on
+      this.paused = true;                                     // no other work while the clock runs
+      while (this.busy && this.engine === engine) await sleep(5);
+      if (this.engine !== engine || !this.running) return this.later(c);
+      this.busy = true;
+      picture = await this.snapshot();
+      const run = async (e, n) => {
+        const list = [];
+        for (let i = 0; i < n; i++) list.push(await e.time(picture));
+        return { ms: median(list.slice(2).map(r => r.ms)), body: list.at(-1).body };
+      };
+      const gpu = await run(engine, 5), cpu = await run(other, 5), wrong = cpu.body && !(apart(gpu.body, cpu.body) < .16);
+      if (this.engine !== engine) return this.later(c);
+      const winner = wrong || cpu.ms < gpu.ms * .85 ? 'CPU' : 'GPU', sure = wrong || cpu.body || gpu.body;
+      if (wrong) console.warn('Body tracking: the graphics card finds wrong points, so the processor does it');
+      this.setEngine(winner === 'CPU' ? other : engine, winner);
+      (winner === 'CPU' ? engine : other).close();
+      this.ms = (winner === 'CPU' ? cpu : gpu).ms;
+      if (sure) store.set(CHOICE, winner);
+      this.check = sure || winner === 'CPU' || ++c.tries > 2 ? null : { files: c.files, ms: [], tries: c.tries };        // nobody was in the picture: later again
+    } catch (e) {
+      other.close();
+      this.check = null;
+      if (this.engine === engine) this.setEngine(engine, 'GPU');
+    } finally {
       picture?.close();
-      this.paused = false;
-      this.pump();
+      if (this.paused) { this.busy = this.paused = false; this.pump(); }
     }
   }
+
+  later(check) { check.other.close(); check.other = null; check.ms = []; }
 
   // ---------------------------------------------------------------- camera
   // Must be called from a click. deviceId chooses a camera, otherwise the one that faces the player.
@@ -194,13 +215,15 @@ export class Tracker {
     this.download().catch(() => {});              // carries on while the player answers the camera question
     try {
       if (!navigator.mediaDevices?.getUserMedia) return this.fail('old');
+      const ask = video => navigator.mediaDevices.getUserMedia({ audio: false, video });
       const size = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } };
       const which = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' };
       try {
-        this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...size, ...which } });
+        // resizeMode none: otherwise the browser may cut the picture to get this size, and with it the head or the feet
+        this.stream = await ask({ ...size, ...which, resizeMode: { exact: 'none' } });
       } catch (e) {
         if (e.name !== 'OverconstrainedError') throw e;
-        this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+        this.stream = await ask({ ...size, facingMode: 'user' }).catch(() => ask(true));
       }
       const track = this.stream.getVideoTracks()[0];
       track.onended = () => this.stop('gone');
@@ -289,9 +312,10 @@ export class Tracker {
     this.sentT = Math.max(this.freshT, (this.sentT ?? 0) + .001);
     this.sentAt = now();
     try {
-      const bitmap = await createImageBitmap(this.video);
+      const bitmap = await this.snapshot();
       if (this.engine !== engine) { bitmap.close(); this.busy = false; return; }
-      engine.look(bitmap, this.sentT * 1000);
+      engine.look(bitmap, this.sentT * 1000, this.search);
+      this.search = false;
     } catch { this.busy = false; }                // the camera was switched off in between
   }
 
@@ -306,28 +330,36 @@ export class Tracker {
     this.stamps.push(t);
     if (this.stamps.length > 30) this.stamps.shift();
     if (this.stamps.length > 5) this.fps = (this.stamps.length - 1) / Math.max(.001, t - this.stamps[0]);
-    if (this.frames % 10 === 1) this.measureLight(bitmap);
-    if (this.speed) this.compareSpeed();
+    if (this.check) this.compare();
     this.view?.bitmap.close();
     this.view = { id: this.frames, bitmap, w, h, xy: null, vis: null, world: null };
 
-    if (!body) {
+    if (!body || !Number.isFinite(body.xy[NOSE][0])) {
       this.bodySeen = this.headSeen = this.feetSeen = this.handUp = false;
       this.feet = [false, false];
-      this.outline = this.handT = null;
-      this.detector.swing = null;
+      this.outline = this.handT = this.goodT = null;
+      this.detector.swing = this.detector.maybe = null;
       if (t - this.lastSeen > 1) this.detector.reset();       // really gone: the next player may stand differently
       return;
     }
-    const { xy, world, vis } = body, c = checkBody(xy, vis, h);
+    // Dark pictures are smaller. The kick rules always get the same size, so they can be compared.
+    const { xy, world, vis } = body, c = checkBody(xy, vis, h), k = 480 / h;
     this.lastSeen = t;
     this.bodySeen = true;
     this.headSeen = c.head;
     this.feet = c.feet;
     this.feetSeen = c.feet[0] && c.feet[1];
+    // MediaPipe can start with a wrong body, for example when the player is far away, and then follows that one.
+    // So when the feet are missing for a second, it searches the whole picture again. If that does not help, it does so less often.
+    if (c.whole && this.feetSeen) { this.goodT = t; this.searches = 0; }
+    else if (t - (this.goodT ??= t) > (this.searches < 6 ? 1 : 5) && !this.detector.swing && !this.detector.maybe) {
+      this.search = true;
+      this.searches++;
+      this.goodT = t;
+    }
     this.handT = c.hand ? this.handT ?? t : null;
     this.handUp = c.hand && t - this.handT > .45;
-    const kick = c.whole ? this.detector.update(t, xy, world, vis) : null;
+    const kick = c.whole ? this.detector.update(t, xy.map(p => [p[0] * k, p[1] * k]), world, vis, 480) : null;
     if (kick) { this.kicks.push(kick); if (this.kicks.length > 4) this.kicks.shift(); }
     if (body.outline) this.keepOutline(body.outline);
     Object.assign(this.view, { xy, vis, world: this.detector.world });
@@ -342,12 +374,33 @@ export class Tracker {
     this.outlineId++;
   }
 
-  measureLight(bitmap) {
-    this.lightCtx.drawImage(bitmap, 0, 0, 32, 24);
+  // The newest camera picture. In a dark room it is made smaller, which removes the noise of the camera, and brighter.
+  snapshot() {
+    const v = this.video, t = now();
+    if (t - this.lightT > .4) { this.lightT = t; this.measureLight(); }
+    const W = v.videoWidth, H = v.videoHeight, fit = Math.min(1, 800 / Math.max(W, H));         // MediaPipe needs no big pictures
+    if (!this.dark) return fit < 1 ? createImageBitmap(v, { resizeWidth: Math.round(W * fit), resizeHeight: Math.round(H * fit) }) : createImageBitmap(v);
+    const c = this.lamp, small = fit * (this.light < 40 ? .45 : .7), w = Math.round(W * small), h = Math.round(H * small);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const g = c.getContext('2d');
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'copy';
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(v, 0, 0, w, h);
+    g.globalCompositeOperation = 'lighter';                    // the picture on top of itself is twice as bright
+    let gain = Math.min(12, 100 / Math.max(this.light, 1));
+    for (; gain >= 2; gain /= 2) g.drawImage(c, 0, 0);
+    if (gain > 1.05) { g.globalAlpha = gain - 1; g.drawImage(c, 0, 0); }
+    return createImageBitmap(c);
+  }
+
+  measureLight() {
+    this.lightCtx.drawImage(this.video, 0, 0, 32, 24);
     const d = this.lightCtx.getImageData(0, 0, 32, 24).data;
     let sum = 0;
     for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
     this.light = sum / (d.length / 4 * 3);
+    this.dark = this.light > 3 && this.light < (this.dark ? DARK + 12 : DARK);
   }
 
   // How much of the picture height the player fills, nose to feet.
@@ -364,12 +417,25 @@ export class Tracker {
     return [
       `# Air Penalty tracking report, ${new Date().toISOString().slice(0, 16)}. Only numbers, no pictures.`,
       `# ${navigator.userAgent}`,
-      `# camera ${this.cameraName ?? ''}, ${v ? `${v.w}x${v.h}` : ''}, ${this.fps.toFixed(1)} pictures/s, MediaPipe ${this.delegate} ${this.ms.toFixed(0)} ms, delay ${this.delay.toFixed(0)} ms, light ${this.light.toFixed(0)}`,
+      `# camera ${this.cameraName ?? ''}, ${v ? `${v.w}x${v.h}` : ''}, ${this.fps.toFixed(1)} pictures/s, MediaPipe ${this.delegate} ${this.ms.toFixed(0)} ms, delay ${this.delay.toFixed(0)} ms, light ${this.light.toFixed(0)}${this.dark ? ' (made brighter)' : ''}`,
       `# sensitivity ${d.sensitivity.toFixed(1)}, a kick needs lift ${lift.toFixed(2)}, speed ${speed.toFixed(2)}, knee ${RULES.KNEE_FRONT}, shin below ${RULES.SHIN_BACK}`,
       'time,state,right_lift,right_knee,right_shin,right_speed,left_lift,left_knee,left_shin,left_speed,right_foot_sure,left_foot_sure,torso_px,tilt,event',
       ...d.log.map(r => [(r[0] - d.log[0][0]).toFixed(3), r[1], ...r.slice(2).map(n => n.toFixed(3)), (events.get(r[0]) ?? '').replaceAll(',', '')].join(',')),
     ].join('\n');
   }
+}
+
+const median = list => [...list].sort((a, b) => a - b)[list.length >> 1];
+
+// How different two bodies are, 0 = the same. Place and size do not count: they may be two people who stand side by side.
+function apart(a, b) {
+  if (!a || !b) return 1;
+  const main = [NOSE, ...SHOULDERS, ...HIPS, ...KNEES, ...ANKLES], mean = f => main.reduce((sum, i) => sum + f(i), 0) / main.length;
+  const [p, q] = [a.xy, b.xy].map(xy => {
+    const x = mean(i => xy[i][0]), y = mean(i => xy[i][1]), size = mean(i => Math.hypot(xy[i][0] - x, xy[i][1] - y));
+    return i => [(xy[i][0] - x) / size, (xy[i][1] - y) / size];
+  });
+  return mean(i => Math.hypot(p(i)[0] - q(i)[0], p(i)[1] - q(i)[1])) / 3;
 }
 
 // True when the browser only pretends to have a graphics card. The processor is faster then.
@@ -400,13 +466,13 @@ class WorkerEngine {
     this.worker.onerror = e => this.onerror?.(e.message || 'the worker stopped');
   }
 
-  look(bitmap, ms) { this.worker.postMessage({ type: 'look', bitmap, ms }, [bitmap]); }
+  look(bitmap, ms, search) { this.worker.postMessage({ type: 'look', bitmap, ms, search }, [bitmap]); }
 
-  time(picture) {                                              // how long one picture takes, for compareSpeed()
-    return new Promise(done => {
-      this.onresult = (body, bitmap, ms) => { bitmap.close(); done(ms); };
-      this.onerror = () => done(1e9);
-      createImageBitmap(picture).then(b => this.look(b, this.fake = (this.fake ?? 0) + 33));
+  time(picture) {                                              // looks at one picture, for compare()
+    return new Promise((done, no) => {
+      this.onresult = (body, bitmap, ms) => { bitmap.close(); done({ body, ms }); };
+      this.onerror = message => no(new Error(message));
+      createImageBitmap(picture).then(b => this.look(b, this.fake = Math.max(performance.now(), (this.fake ?? 0) + 33)), no);
     });
   }
 
@@ -420,11 +486,11 @@ class PageEngine {
     this.pose = await Pose.create(files, delegate);
   }
 
-  look(bitmap, ms) {
+  look(bitmap, ms, search) {
     setTimeout(() => {
       if (!this.pose) return bitmap.close();
       try {
-        const t0 = performance.now(), body = this.pose.detect(bitmap, bitmap.width, bitmap.height, ms);
+        const t0 = performance.now(), body = this.pose.detect(bitmap, bitmap.width, bitmap.height, ms, search);
         this.onresult?.(body, bitmap, performance.now() - t0);
       } catch (e) { this.onerror?.(String(e?.message ?? e)); }
     });

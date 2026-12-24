@@ -12,7 +12,7 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ type: 'open' });
     } else if (data.type === 'look') {
       const { bitmap } = data, t0 = performance.now();
-      const body = pose.detect(bitmap, bitmap.width, bitmap.height, data.ms);
+      const body = pose.detect(bitmap, bitmap.width, bitmap.height, data.ms, data.search);
       self.postMessage({ type: 'look', body, bitmap, ms: performance.now() - t0 }, [bitmap, ...(body?.outline ? [body.outline.data.buffer] : [])]);
     }
   } catch (e) {

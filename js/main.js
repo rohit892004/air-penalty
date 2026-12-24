@@ -40,6 +40,7 @@ const scene = new Scene($('scene'));
 const debug = new Debug(game, tracker, sound);
 let debugMode = 0;                                   // 0 off, 1 body tracking test, 2 small panel while playing
 const live = () => tracker.running && tracker.ready;
+tracker.quiet = () => game.state !== 'play' && game.state !== 'count';
 
 // ------------------------------------------------------------------ start screen
 function showCamera() {
@@ -59,6 +60,7 @@ function showCamera() {
   $('bar').firstChild.style.transform = `scaleX(${tracker.loading})`;
   $('camera').hidden = busy || on;
   setText($('camera'), p ? 'Try again' : 'Turn on the camera');
+  $('see').hidden = !(live() && tracker.view);
   $('play').hidden = !live();
   $('mouse').hidden = live();
   $('other').hidden = !(live() && tracker.cameras.length > 1);
@@ -67,12 +69,15 @@ function showCamera() {
 }
 
 // Where the player should stand, or that he is ready.
+let far = false;
 function place() {
+  if (tracker.silent() > 3) return 'The camera sends no picture. Close other apps that use it';
   if (!tracker.view) return 'Starting body tracking';
-  if (!tracker.bodySeen) return 'Step in front of the camera';
+  if (!tracker.bodySeen) return tracker.light < 4 ? 'The picture is black. Is the camera covered?' : tracker.light < 12 ? 'It is too dark here. Turn on a light' : 'Step in front of the camera';
   if (!tracker.headSeen) return 'Tilt the camera up. I can\'t see your head';
   if (!tracker.feetSeen) return 'Step back. I can\'t see your feet';
-  return 'Raise one hand to start';
+  far = tracker.distance() < (far ? .42 : .36);
+  return far ? 'Come a little closer' : 'Raise one hand to start';
 }
 
 function showSettings() {
@@ -228,12 +233,13 @@ function showHud(now) {
   $('clock').parentElement.classList.toggle('hot', left <= 10 && game.state === 'play');
   $('meter').firstChild.style.transform = `scaleX(${Math.min(1, game.shown / PRIZES.at(-1)[0])})`;
 
-  let text = '', row = false;
+  let text = '', row = false, tip;
   if (game.state === 'play' && game.t > .8) {
     if (live()) {
-      if (!tracker.bodySeen) text = 'I can\'t see you. Step into the camera view.';
+      if (!tracker.bodySeen) text = tracker.light < 12 ? 'It is too dark. Turn on a light.' : 'I can\'t see you. Step into the camera view.';
       else if (!tracker.headSeen) text = 'Your head is cut off. Tilt the camera up a little.';
       else if (!tracker.feetSeen) text = 'Step back so the camera can see your feet.';
+      else if ((tip = tracker.detector.tip(now / 1000))) text = `${tip}!`;
       else if (!game.kicks && game.t > 2.5) text = 'Kick the air towards a target!';
     } else if (tracker.running) text = 'Starting body tracking again';
     else if (tracker.problem && (!game.kicks || now / 1000 - tracker.problem.t < 6)) text = `${tracker.problem.title}. ${touch ? 'Tap' : 'Click'} a target to kick`;
@@ -251,7 +257,7 @@ function showHud(now) {
 }
 
 // ------------------------------------------------------------------ the loop
-let last = performance.now(), seen = 0, lastPlace = '';
+let last = performance.now(), lastPlace = '', lastView = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const real = (now - last) / 1000, dt = clamp(real, 0, .05);
@@ -265,10 +271,16 @@ function frame(now) {
   const on = live();
   game.update(dt, on ? tracker.popKick() : null, on && tracker.handUp);
   if (calm.matches) game.excite = 0;
-  seen = clamp(seen + (tracker.outline && on ? dt * 5 : -dt * 5), 0, 1);
-  scene.draw(game, dt, { outline: on ? tracker.outline : null, mirror: on, debug: debugMode === 2, seen });
+  scene.draw(game, dt, { outline: on && game.state !== 'start' ? tracker.outline : null, mirror: on, debug: debugMode === 2 });
   if (game.state === 'start') {
     if (on && place() !== lastPlace) { lastPlace = place(); showCamera(); }
+    if (on && tracker.view && tracker.view.id !== lastView) {            // the player sees what the camera sees
+      const v = tracker.view, see = $('see');
+      lastView = v.id;
+      see.style.setProperty('--shape', v.w / v.h);
+      see.classList.toggle('ok', tracker.headSeen && tracker.feetSeen);
+      debug.picture(see);
+    }
   } else if (game.state === 'end') {
     setText($('final'), Math.floor(game.score * Math.min(1, game.t)));
     $('again').hidden = !(on && game.t > 3);

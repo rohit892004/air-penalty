@@ -9,7 +9,7 @@ It runs in the browser: plain HTML, CSS and JavaScript, no build step. Body trac
 ## Play
 
 1. Open the page in Chrome, Edge or Safari. Press **Turn on the camera** and choose **Allow**.
-2. Stand 2 to 3 metres back. The camera must see you from head to feet.
+2. Stand 2 to 3 metres back. The picture on the start screen shows what the camera sees. A green frame means it sees you from head to feet.
 3. Raise one hand to start. Kick towards a target. You have 60 seconds.
 
 No camera? Press **Play with mouse** (or touch) and click the targets.
@@ -22,6 +22,15 @@ No camera? Press **Play with mouse** (or touch) and click the targets.
 | + and − | kicks are not noticed: press +. Kicks happen by themselves: press − |
 | C | camera on, or next camera |
 | M, F, Esc | sound, full screen, back |
+
+## Kicks or body not found?
+
+Press **Test body tracking**. It shows your body points, the picture speed, the light and why the last movement was no kick.
+
+- Head and feet must both be in the picture. Step back or tilt the camera.
+- The game makes a dark picture brighter by itself, but a lamp in front of you is still better.
+- Small kicks count too, when the other foot stands still and the foot comes back to its place.
+- **Save report** writes the last 30 seconds as numbers to a file, without any picture. It helps to find the reason.
 
 ## Run it on your computer
 

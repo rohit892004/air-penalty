@@ -22,7 +22,8 @@ export class Pose {
     try {
       pose.landmarker = await PoseLandmarker.createFromOptions({ wasmLoaderPath: '', wasmBinaryPath }, {
         baseOptions: { modelAssetBuffer: new Uint8Array(await files.model.arrayBuffer()), delegate },
-        runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.5, minTrackingConfidence: 0.5,
+        // Lower than the normal 0.5, so it also finds players who are far away, badly lit or cut off by the picture.
+        runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.3, minPosePresenceConfidence: 0.4, minTrackingConfidence: 0.3,
         outputSegmentationMasks: true, ...(pose.canvas && { canvas: pose.canvas }),
       });
     } finally {
@@ -35,9 +36,11 @@ export class Pose {
 
   // picture: anything that can be drawn. Returns null when nobody is there, otherwise
   // { xy: 33 x 2 pixels, world: 33 x 3 metres, vis: 33, outline: {w, h, data} or null }, all mirrored.
-  detect(picture, w, h, ms) {
+  // search: MediaPipe follows a body from picture to picture. After an empty picture it searches everywhere again.
+  detect(picture, w, h, ms, search = false) {
     let out = null;
-    this.last = Math.max((this.last ?? -1) + 1, Math.round(ms));       // the time must always go up
+    this.last = Math.max((this.last ?? -1) + 2, Math.round(ms));       // the time must always go up
+    if (search) this.landmarker.detectForVideo(new ImageData(w, h), this.last - 1, () => {});
     this.landmarker.detectForVideo(picture, this.last, res => {
       const lm = res.landmarks?.[0], wl = res.worldLandmarks?.[0], mask = res.segmentationMasks?.[0];
       if (!lm || !wl) return;
