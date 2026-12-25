@@ -1,6 +1,6 @@
 # Air Penalty
 
-Kick the air and score on the screen. The camera sees your leg, the ball flies at the goal, and a goalkeeper tries to save it.
+Kick the air and score on the screen. The camera sees your leg, the ball flies at the goal, and a goalkeeper tries to save it. With music you kick on the beat, like in a rhythm game.
 
 **Play it: https://air-penalty.vercel.app**
 
@@ -10,7 +10,7 @@ It runs in the browser: plain HTML, CSS and JavaScript, no build step. Body trac
 
 1. Open the page in Chrome, Edge or Safari. Press **Turn on the camera** and choose **Allow**.
 2. Stand 2 to 3 metres back. The picture on the start screen shows what the camera sees. A green frame means it sees you from head to feet.
-3. Raise one hand to start. Kick towards a target. You have 60 seconds.
+3. Raise one hand to start. A ring closes around every target. Kick towards the target when the ring touches it: that is the beat. A round is one song, 60 seconds.
 
 No camera? Press **Play with mouse** (or touch) and click the targets.
 
@@ -18,10 +18,27 @@ No camera? Press **Play with mouse** (or touch) and click the targets.
 | --- | --- |
 | Space | start |
 | D | body tracking test, press again for a small debug view while you play, press again for off |
+| B | music: Overdrive, Hyperspeed, Neon Rush, Night Drift or off |
 | K, L | goalkeeper on or off, level easy, normal or hard |
 | + and − | kicks are not noticed: press +. Kicks happen by themselves: press − |
 | C | camera on, or next camera |
 | M, F, Esc | sound, full screen, back |
+
+## Music and beat
+
+| Your kick | Points | |
+| --- | --- | --- |
+| PERFECT | 10 | up to 0.10 seconds off the beat |
+| GREAT | 7 | up to 0.20 seconds |
+| EARLY or LATE | 4 | up to 0.5 seconds. Off the beat the goalkeeper can save it |
+
+- Hits in a row raise the multiplier: x2 after 3, x3 after 4 more, x4 after 5 more. A miss takes one step away. Gold stars count double.
+- The better you play, the more of the song you hear. After a miss it sounds like under water for a moment.
+- Every camera is a little late. The game measures how much while you play, and takes it off.
+- Music off: targets come at any time, and you kick when you like.
+- On a slow computer the light beams switch off by themselves, so the game stays smooth.
+
+The songs are electronic, for a rhythm game: Overdrive (electro), Hyperspeed (drum and bass), Neon Rush (EDM) and Night Drift (phonk). They were made only for this game, note by note with a program. There are no samples and no melodies of others in them.
 
 ## Kicks or body not found?
 
@@ -56,12 +73,14 @@ Then open the address it prints.
 
 | What | Where |
 | --- | --- |
-| Round time, prizes, target time, how much the ball helps you | top of `js/game.js` |
+| Prizes, round time without music, target time, how much the ball helps you | top of `js/game.js` |
+| When to kick in a song, points, how exact PERFECT is | top of `js/beat.js` |
+| Songs: add one, or change the order | `SONGS` in `js/music.js` |
 | Goalkeeper speed for each level | `SKILL` in `js/keeper.js` |
 | How high and fast a foot must move to count as a kick | `RULES` in `js/kicks.js`, and `ABOVE` for a camera that looks down |
 | Colours and text size | top of `style.css` |
 
-`?seconds=90` in the address makes the round longer. `?engine=cpu` makes body tracking use the processor and not the graphics card.
+`?seconds=30` in the address makes a round shorter, and without music `?seconds=90` makes it longer. Body tracking runs on the processor when it is fast enough, so the graphics card has time to draw the game. `?engine=gpu` or `?engine=cpu` decides it by hand.
 
 ## Update the live site
 
@@ -72,7 +91,9 @@ Push to the `main` branch. Vercel puts the new version online by itself.
 | File | What it does |
 | --- | --- |
 | `js/main.js` | page, buttons, keys and the game loop |
-| `js/game.js` | the rules: targets, ball, points, clock |
+| `js/game.js` | the rules: targets, balls, points, clock |
+| `js/beat.js` | the rules with music: when targets come, PERFECT, multiplier |
+| `js/music.js` | the songs, and a clock that knows which beat you hear |
 | `js/keeper.js` | the goalkeeper: how he thinks, moves and looks |
 | `js/kicks.js` | finds a kick in the body points |
 | `js/tracker.js`, `js/pose-worker.js`, `js/pose.js` | camera and MediaPipe, in a background worker |
@@ -89,3 +110,4 @@ The camera picture stays in the browser. Nothing is recorded or uploaded. The se
 
 - Body tracking: [MediaPipe Tasks Vision](https://www.npmjs.com/package/@mediapipe/tasks-vision) 1.5.0 and the BlazePose model by Google, Apache License 2.0 (see `vendor/mediapipe-1.5.0`).
 - Font: Barlow Condensed, SIL Open Font License (see `assets/fonts/LICENSE.txt`).
+- Songs and sounds: made for this game.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Air Penalty</title>
-<meta name="description" content="Kick the air and score on the screen. Your camera sees your leg, the ball flies at the goal, and a goalkeeper tries to save it.">
+<meta name="description" content="Kick the air and score on the screen. Your camera sees your leg, the ball flies at the goal, and a goalkeeper tries to save it. Kick on the beat of the music.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#120e18">
 <meta property="og:title" content="Air Penalty">
@@ -22,11 +22,13 @@
 <link rel="stylesheet" href="style.css">
 <link rel="modulepreload" href="js/pitch.js">
 <link rel="modulepreload" href="js/game.js">
+<link rel="modulepreload" href="js/beat.js">
 <link rel="modulepreload" href="js/keeper.js">
 <link rel="modulepreload" href="js/scene.js">
 <link rel="modulepreload" href="js/kicks.js">
 <link rel="modulepreload" href="js/tracker.js">
 <link rel="modulepreload" href="js/sound.js">
+<link rel="modulepreload" href="js/music.js">
 <link rel="modulepreload" href="js/debug.js">
 <script type="module" src="js/main.js"></script>
 </head>
@@ -56,6 +58,7 @@
   </div>
 
   <div class="side left">
+    <button id="music" class="plate small" title="Key B">Music: <b>Overdrive</b></button>
     <button id="keeper" class="plate small" title="Key K">Goalkeeper: <b>on</b></button>
     <button id="level" class="plate small" title="Key L">Level: <b>normal</b></button>
     <p id="best"></p>

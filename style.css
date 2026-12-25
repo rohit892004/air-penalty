@@ -126,6 +126,7 @@ body:not([data-screen="count"], [data-screen="play"]) #hud { display: none; }
 #stats dt { color: var(--soft); font-size: max(15px, calc(var(--u) * 24)); font-weight: 600; }
 #stats dd { font-size: calc(var(--u) * 46); line-height: 1.05; }
 #stats .new dt { color: var(--amber); }
+#stats .rank dd { color: var(--amber); font-weight: 800; font-style: italic; font-size: calc(var(--u) * 66); line-height: calc(var(--u) * 48.3); }
 #again { color: var(--amber); font-weight: 800; font-style: italic; font-size: max(22px, calc(var(--u) * 42)); }
 
 /* ---------------------------------------------------------------- body tracking test */
@@ -196,6 +197,7 @@ body:not([data-screen="count"], [data-screen="play"]) #hud { display: none; }
 /* ---------------------------------------------------------------- squarer screens: settings in one row at the bottom */
 @media (max-aspect-ratio: 5/3), (max-height: 420px) {
   .side { display: flex; bottom: calc(var(--u) * 14 + var(--b)); }
+  .side .plate { font-size: max(12px, min(calc(var(--u) * 23), 1.95vw)); padding: .42em .85em; }
   .side.left #best { position: absolute; bottom: 125%; }
   .actions { bottom: calc(var(--u) * 14 + max(38px, var(--u) * 58) + var(--b)); gap: calc(var(--u) * 9); }
 }

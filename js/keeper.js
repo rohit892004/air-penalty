@@ -10,6 +10,8 @@ import { GOAL_Z, CX, CY, F, clamp, mix, rnd } from './pitch.js';
 export const SKILL = { easy: [.26, .05, 3.5, .20], normal: [.19, .04, 4.3, .11], hard: [.13, .03, 5.2, .05] };
 export const PATROL = 0.85;                        // metres he walks to each side
 export const FALL = .24, DOWN = .07, UP = .37;     // seconds to hit the grass, lie there, and stand up again
+const QUICK = .6;                                  // with music the kicks come faster, so he stands up in this part of the time
+const LATE = .3;                                   // seconds before the ball arrives
 export const TOUCH = 0.13;                         // how close (m) the ball must come to a glove or limb
 export const KEEPER_Z = GOAL_Z - 0.35;             // he stands just in front of the goal line
 
@@ -109,11 +111,19 @@ export class Keeper {
     this.react = this.contact = this.done = 0;
     this.x0 = 0; this.side = 1; this.target = [0, 1];
     this.last = null;                        // facts about the last dive, for the debug screens
+    this.pace = 1;
+    this.beat = null;                        // with music: beats since the start, he moves to them
   }
 
   // ------------------------------------------------------------------ poses
   readyPose(crouch = 0) {
-    const b = Math.sin(this.clock * 5.4), x = this.x, s = Math.sin(this.step);
+    const x = this.x, s = Math.sin(this.step);
+    let b = Math.sin(this.clock * 5.4);
+    if (this.beat !== null) {                // on every beat he bends his knees
+      const f = this.beat - Math.floor(this.beat);
+      b = -Math.cos(2 * Math.PI * f) * 1.5;
+      crouch = Math.max(crouch, .55 * Math.exp(-5 * f));
+    }
     return [x, .80 + .013 * b - .10 * crouch, .07 * this.v,
       x - .52 + .05 * crouch, .99 + .02 * b - .12 * crouch, x + .52 - .05 * crouch, .99 - .02 * b - .12 * crouch,
       x - .31, .05 + .06 * Math.max(0, s), x + .31, .05 + .06 * Math.max(0, -s),
@@ -127,22 +137,27 @@ export class Keeper {
 
   // ------------------------------------------------------------------ playing
   busy() {                                   // seconds until he is back on his feet
-    const left = { fall: FALL + DOWN + UP - this.t, down: DOWN + UP - this.t, up: UP - this.t }[this.state] ?? 0;
+    const k = this.pace, left = { fall: (FALL + DOWN + UP) * k - this.t, down: (DOWN + UP) * k - this.t, up: UP * k - this.t }[this.state] ?? 0;
     return Math.max(0, left);
   }
 
   // A ball was kicked. It reaches his line at (x, y) after `contact` seconds.
-  shot(x, y, contact) {
+  // seen: how long it flies already. beaten: he must not get it (a kick on the beat). quick: he stands up faster.
+  shot(x, y, contact, { seen = 0, beaten = false, quick = false } = {}) {
     const [mean, spread, speed, wrong] = SKILL[this.level];
-    this.react = Math.max(.08, rnd.gauss(mean, spread)) + .5 * this.busy();
+    this.react = Math.max(.04, Math.max(.08, rnd.gauss(mean, spread)) - seen) + .5 * this.busy();
+    if (quick) this.react = Math.max(this.react, contact - LATE);                // with music the ball can fly longer, but he dives as late as ever
+    this.pace = quick ? QUICK : 1;
     this.contact = contact;
-    const fooled = rnd.next() < wrong && Math.abs(x - this.x) > .5;
+    const fooled = rnd.next() < (beaten ? .6 : wrong) && Math.abs(x - this.x) > .5;
     const tx = fooled ? 2 * this.x - x : x + rnd.gauss(0, .05);
     const ty = Math.max(.17, y + rnd.gauss(0, .05));
     // his hands start in front of him and can only cover so much ground in the time left
     const sx = this.x, sy = .95, far = Math.hypot(tx - sx, ty - sy) + 1e-6;
     this.done = Math.max(contact, this.react + .17);
-    const can = .22 + speed * (this.done - this.react), f = Math.min(1, can / far);
+    const can = .22 + speed * (this.done - this.react);
+    let f = Math.min(1, can / far);
+    if (beaten && !fooled) f = Math.min(f, Math.max(.15, 1 - .6 / far));          // the right side, but too late
     this.target = [sx + (tx - sx) * f, sy + (ty - sy) * f];
     this.side = tx >= this.x ? 1 : -1;
     this.x0 = this.x;
@@ -158,9 +173,11 @@ export class Keeper {
     return .22 + speed * Math.max(0, contact - mean) + TOUCH + .10;
   }
 
-  update(dt, ball = null, active = true) {
+  update(dt, ball = null, active = true, beat = null) {
     this.clock += dt;
     this.t += dt;
+    this.beat = beat;
+    const k = this.pace;
     if (ball) this.look = ball;
     if (this.state === 'set') {
       this.walk(dt, active);
@@ -178,14 +195,14 @@ export class Keeper {
       if (this.t >= this.done) this.next('fall');
     } else if (this.state === 'fall') {
       if (Math.abs(this.end[LEAN]) > .6) {                   // he left the ground, so he lands
-        const f = Math.min(1, this.t / FALL);
+        const f = Math.min(1, this.t / (FALL * k));
         this.pose = blend(this.end, landPose(this.end, this.x0), f * f * .7 + f * .3);
       }
-      if (this.t > FALL) this.next('down');
+      if (this.t > FALL * k) this.next('down');
     } else if (this.state === 'down') {
-      if (this.t > DOWN) { this.x = this.pose[HX] * .72; this.next('up'); }
+      if (this.t > DOWN * k) { this.x = this.pose[HX] * .72; this.next('up'); }
     } else if (this.state === 'up') {
-      const f = Math.min(1, this.t / UP);
+      const f = Math.min(1, this.t / (UP * k));
       const mid = this.kneelPose(Math.abs(this.end[LEAN]) > .6 ? this.start[HX] * .85 : this.x, this.side);
       this.pose = f < .5 ? blend(this.start, mid, smooth(f * 2)) : blend(mid, this.readyPose(), smooth(f * 2 - 1));
       if (f >= 1) { this.next('set'); this.wait = 0; }
@@ -201,7 +218,7 @@ export class Keeper {
   walk(dt, active) {
     this.wait -= dt;
     if (this.wait <= 0) {
-      this.want = active ? rnd.uniform(-PATROL, PATROL) : 0;
+      this.want = active ? rnd.uniform(-PATROL, PATROL) * (this.beat === null ? 1 : .35) : 0;
       this.wait = rnd.uniform(.5, 1.3);
     }
     const top = Math.abs(this.x) > PATROL + .15 ? 2.0 : 1.15;

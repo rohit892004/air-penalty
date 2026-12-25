@@ -1,6 +1,7 @@
 // main.js - puts everything together: page, buttons, keys, camera, sound and the game loop.
 //
-//   game.js     the rules            keeper.js    the goalkeeper
+//   game.js     the rules            beat.js      the rules with music
+//   keeper.js   the goalkeeper       music.js     the songs and their clock
 //   scene.js    the drawing          tracker.js   the camera and body tracking
 //   sound.js    the sounds           debug.js     the body tracking test
 
@@ -9,6 +10,7 @@ import { Game, LEVELS, PRIZES } from './game.js';
 import { Scene } from './scene.js';
 import { Tracker } from './tracker.js';
 import { Sound } from './sound.js';
+import { Music, SONGS } from './music.js';
 import { Debug } from './debug.js';
 
 const $ = id => document.getElementById(id);
@@ -20,19 +22,22 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const saved = (() => { try { return JSON.parse(localStorage.getItem('air-penalty')) ?? {}; } catch { return {}; } })();
 const keep = () => {
   try {
-    localStorage.setItem('air-penalty', JSON.stringify({ level: game.level, keeperOn: game.keeperOn, sound: sound.on, sensitivity: tracker.detector.sensitivity, bests: game.bests }));
+    localStorage.setItem('air-penalty', JSON.stringify({ level: game.level, keeperOn: game.keeperOn, sound: sound.on, music: music.song?.id ?? null, lags: game.lags, sensitivity: tracker.detector.sensitivity, bests: game.bests }));
   } catch { /* a private window does not remember */ }
 };
 const number = (v, a, b, other) => (Number.isFinite(v) ? clamp(v, a, b) : other);
 
 // ------------------------------------------------------------------ the parts
 const sound = new Sound(saved.sound !== false);
+const music = new Music(sound, saved.music === null || SONGS.some(s => s.id === saved.music) ? saved.music : SONGS[0].id);
 const game = new Game({
   level: LEVELS.includes(saved.level) ? saved.level : 'normal',
   keeperOn: saved.keeperOn !== false,
-  seconds: number(parseInt(new URLSearchParams(location.search).get('seconds'), 10), 10, 600, undefined),
+  seconds: number(parseInt(new URLSearchParams(location.search).get('seconds'), 10), 10, 600, null),
   bests: saved.bests && typeof saved.bests === 'object' ? saved.bests : {},
-  sound: name => sound.play(name),
+  lags: Array.isArray(saved.lags) ? saved.lags.filter(n => Number.isFinite(n) && Math.abs(n) < 1).slice(-12) : [],
+  music,
+  sound: (name, options) => sound.play(name, options),
   changed: stateChanged,
 });
 const tracker = new Tracker({ sensitivity: number(saved.sensitivity, .5, 2, 1), changed: showCamera });
@@ -41,6 +46,7 @@ const debug = new Debug(game, tracker, sound);
 let debugMode = 0;                                   // 0 off, 1 body tracking test, 2 small panel while playing
 const live = () => tracker.running && tracker.ready;
 tracker.quiet = () => game.state !== 'play' && game.state !== 'count';
+tracker.expects = t => game.expects(t);
 
 // ------------------------------------------------------------------ start screen
 function showCamera() {
@@ -85,6 +91,7 @@ function showSettings() {
   setText($('keeper').lastChild, game.keeperOn ? 'on' : 'off');
   setText($('level').lastChild, game.level);
   setText($('sound').lastChild, sound.on ? 'on' : 'off');
+  setText($('music').lastChild, music.song?.name ?? 'off');
   setText($('best'), game.best ? `Best score: ${game.best}` : '');
 }
 
@@ -97,7 +104,8 @@ function stateChanged(state) {
   if (state === 'count') { $('again').hidden = true; tracker.clearKicks(); stayAwake(); }
   if (state === 'play') tracker.clearKicks();
   if (state === 'end') showResult();
-  if (state === 'start') { showSettings(); showCamera(); }
+  if (state === 'start') { showSettings(); showCamera(); if (debugMode !== 1) music.menu(); }
+  sound.crowd(music.song && state !== 'start' ? .3 : 1);
 }
 
 function showResult() {
@@ -105,13 +113,16 @@ function showResult() {
   keep();
   setText($('prize'), prize ? `You won: ${prize}!` : `${next[0] - game.score} more points to win: ${next[1]}`);
   const accuracy = game.kicks ? Math.round(100 * game.hits / game.kicks) : 0;
-  const list = [[`${game.hits}/${game.kicks}`, 'targets hit'], [`${accuracy}%`, 'accuracy'], [game.bestStreak, 'best streak'], [game.best, game.newBest ? 'new best!' : 'best score']];
-  if (game.keeperOn) list.splice(2, 0, [game.saved, 'keeper saves']);
+  const best = [game.best, game.newBest ? 'new best!' : 'best score'], beat = game.beat;
+  const list = beat ? [[beat.rank, 'rank'], [`${game.hits}/${beat.notes.length}`, 'targets hit'], [beat.count.perfect, 'perfect kicks'], [game.bestStreak, 'in a row'], best]
+    : [[`${game.hits}/${game.kicks}`, 'targets hit'], [`${accuracy}%`, 'accuracy'], [game.bestStreak, 'best streak'], best];
+  if (game.keeperOn && !beat) list.splice(2, 0, [game.saved, 'keeper saves']);
   $('stats').replaceChildren(...list.map(([value, label]) => {
     const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
     dt.textContent = label;
     dd.textContent = value;
     row.classList.toggle('new', label === 'new best!');
+    row.classList.toggle('rank', label === 'rank');
     row.append(dt, dd);
     return row;
   }));
@@ -120,12 +131,14 @@ function showResult() {
 
 function start() {
   sound.wake();
+  music.load();
   setDebug(debugMode === 1 ? 0 : debugMode);
   game.start();
 }
 
 async function turnOnCamera() {
   sound.wake();
+  if (!playing() && debugMode !== 1) music.menu();
   if (await tracker.start()) stayAwake();
 }
 
@@ -135,6 +148,7 @@ function setDebug(mode) {
   $('mini').hidden = true;
   $('keeperline').hidden = true;
   tracker.clearKicks();                              // a kick from the test must not count in the game
+  if (mode === 1) music.stop(); else if (!playing()) music.menu();
 }
 
 let toastTimer;
@@ -157,6 +171,14 @@ const settings = {
   keeper() { if (playing()) return say('You can change this after the round'); game.keeperOn = !game.keeperOn; game.keeper.reset(); say(`Goalkeeper ${game.keeperOn ? 'on' : 'off'}`); },
   level() { if (playing()) return say('You can change this after the round'); game.setLevel(LEVELS[(LEVELS.indexOf(game.level) + 1) % LEVELS.length]); say(`Level: ${game.level}`); },
   sound() { say(`Sound ${sound.toggle() ? 'on' : 'off'}`); },
+  music() {
+    if (playing()) return say('You can change this after the round');
+    const next = SONGS[SONGS.indexOf(music.song) + 1] ?? null;                  // after the last song: no music
+    music.pick(next?.id ?? null);
+    sound.wake();
+    if (next) music.menu(true); else music.stop();
+    say(next ? `Music: ${next.name}` : 'No music. Kick when you like');
+  },
 };
 const set = name => { settings[name](); showSettings(); keep(); };
 
@@ -191,6 +213,7 @@ click('off', () => tracker.stop());
 click('keeper', () => set('keeper'));
 click('level', () => set('level'));
 click('sound', () => set('sound'));
+click('music', () => set('music'));
 click('full', fullScreen);
 click('debug', () => setDebug(1));
 click('t-play', start);
@@ -203,8 +226,8 @@ if (touch) setText($('mouse'), 'Play with touch');
 
 $('scene').addEventListener('pointerdown', e => {
   if (e.button || game.state !== 'play') return;
-  const [x, y] = scene.toGoal(e.clientX, e.clientY);
-  game.shoot(clamp(x, -6, 6), clamp(y, BALL_R, 4), .6, .15);
+  const [x, y] = scene.toGoal(e.clientX, e.clientY), now = performance.now(), t = Math.abs(now - e.timeStamp) < 500 ? e.timeStamp : now;
+  game.shoot({ t: t / 1000, at: t / 1000, spot: [clamp(x, -6, 6), clamp(y, BALL_R, 4)], power: .6, sure: true }, .15);
 });
 $('scene').addEventListener('contextmenu', e => e.preventDefault());
 
@@ -217,6 +240,7 @@ addEventListener('keydown', e => {
   else if (key === 'k') set('keeper');
   else if (key === 'l') set('level');
   else if (key === 'm') set('sound');
+  else if (key === 'b') set('music');
   else if (key === 'f') fullScreen();
   else if (key === 'c') (tracker.running ? tracker.nextCamera() : turnOnCamera());
   else if (key === 'r' && debugMode) say(debug.save());
@@ -236,19 +260,20 @@ function showHud(now) {
   $('meter').firstChild.style.transform = `scaleX(${Math.min(1, game.shown / PRIZES.at(-1)[0])})`;
 
   let text = '', row = false, tip;
-  if (game.waiting) text = place().replace(/^Raise.*/, 'Good. Stay there!');
+  if (game.waiting) text = live() && !tracker.placed ? place() : music.ready ? 'Good. Stay there!' : 'Loading the song';
   if (game.state === 'play' && game.t > .8) {
     if (live()) {
       if (!tracker.bodySeen) text = tracker.light < 12 ? 'It is too dark. Turn on a light.' : 'I can\'t see you. Step into the camera view.';
       else if (!tracker.headSeen) text = 'Your head is cut off. Tilt the camera up a little.';
       else if (!tracker.feetSeen) text = 'Step back so the camera can see your feet.';
       else if ((tip = tracker.detector.tip(now / 1000))) text = `${tip}!`;
-      else if (!game.kicks && game.t > 2.5) text = 'Kick the air towards a target!';
+      else if (!game.beat && !game.kicks && game.t > 2.5) text = 'Kick the air towards a target!';
     } else if (tracker.running) text = 'Starting body tracking again';
     else if (tracker.problem && (!game.kicks || now / 1000 - tracker.problem.t < 6)) text = `${tracker.problem.title}. ${touch ? 'Tap' : 'Click'} a target to kick`;
-    else if (!game.kicks) text = touch ? 'Tap a target to kick' : 'Click a target to kick';
+    else if (!game.kicks) text = `${touch ? 'Tap' : 'Click'} a target ${game.beat ? 'when its ring closes' : 'to kick'}`;
     if (!text && game.savesRow >= 2 && game.lastShot.age > 1.5 && game.lastShot.age < 4) text = 'Kick to the side where the goalkeeper is not!';
-    if (!text && game.streak >= 3) { text = `${game.streak} in a row!`; row = true; }
+    if (!text && game.beat && live()) text = game.beat.tip() ?? '';
+    if (!text && !game.beat && game.streak >= 3) { text = `${game.streak} in a row!`; row = true; }
   }
   if (text !== hint.next) { hint.next = text; hint.since = now; }
   if (hint.next !== hint.text && now - hint.since > 180) {                 // no flicker when the body is lost for one picture
@@ -274,23 +299,41 @@ function lighter(seconds) {
   scene.resize();
 }
 
+// With music there is more to draw. The countdown is long enough to find out if this computer can do it.
+// First the light beams go, then the crowd sits down.
+const show = { t: 0, n: 0, fps: 0, enough: false };
+function effects(seconds) {
+  if (!game.beat || game.waiting || seconds > .5 || show.enough) { show.t = show.n = 0; return; }
+  show.t += seconds;
+  if (++show.n < 20 || show.t < 1.2) return;
+  const fps = show.n / show.t;
+  show.t = show.n = 0;
+  if (show.fps && fps < show.fps * 1.12) { scene.rich++; show.enough = true; }        // that did not help, so the screen itself shows only so many pictures
+  else if (fps < 44 && scene.rich) { scene.rich--; show.fps = fps; }
+  else show.fps = 0;
+}
+
 // ------------------------------------------------------------------ the loop
 let last = performance.now(), lastPlace = '', lastView = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const real = (now - last) / 1000, dt = clamp(real, 0, .05);
+  const real = (now - last) / 1000, dt = clamp(real, 0, .1);
   last = now;
   if (real > 0 && real < 1) debug.gameFps += (1 / real - debug.gameFps) * .05;
+  music.tick();
   if (debugMode === 1) {                             // the test pauses the game
     debug.update(dt);
     debug.drawTest();
     return;
   }
   lighter(real);
+  effects(real);
   const on = live();
-  game.update(dt, on ? tracker.popKick() : null, on && tracker.handUp, !on || tracker.placed);
+  game.update(dt, on ? tracker.popKick() : null, on && tracker.handUp, !on || tracker.placed, now / 1000);
   if (calm.matches) game.excite = 0;
-  scene.draw(game, dt, { outline: on && game.state !== 'start' ? tracker.outline : null, mirror: on, debug: debugMode === 2 });
+  scene.draw(game, dt, { outline: on && game.state !== 'start' ? tracker.outline : null, mirror: on, debug: debugMode === 2, bars: game.beat ? music.look(20) : null, still: calm.matches });
+  if (game.state === 'end' && game.t > 4) music.menu();
+  if (game.state === 'start' && music.song && !scene.looks.night && game.t > 1) scene.look(true);        // paint the stadium at night now, not in the countdown
   if (game.state === 'start') {
     if (on && place() !== lastPlace) { lastPlace = place(); showCamera(); }
     if (on && tracker.view && tracker.view.id !== lastView) {            // the player sees what the camera sees
@@ -318,7 +361,10 @@ scene.load().then(() => {
   document.body.classList.add('ready');
   requestAnimationFrame(t => { last = t; frame(t); });
   const net = navigator.connection;
-  if (!net?.saveData && net?.type !== 'cellular') (window.requestIdleCallback ?? setTimeout)(() => tracker.download().catch(() => {}));       // ready before the player needs it, but not on mobile data
+  if (!net?.saveData && net?.type !== 'cellular') (window.requestIdleCallback ?? setTimeout)(() => {                     // ready before the player needs it, but not on mobile data
+    tracker.download().catch(() => {});
+    music.fetch()?.catch(() => {});
+  });
 }).catch(() => { setText($('say'), 'The game did not load. Check your internet and open the page again.'); });
 
-globalThis.airPenalty = { game, tracker, scene, debug };                    // to look around in the browser console
+globalThis.airPenalty = { game, tracker, scene, debug, music, sound };                    // to look around in the browser console

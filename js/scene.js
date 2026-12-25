@@ -2,10 +2,13 @@
 //
 // Everything is placed as if the screen were 1280 x 720 (see pitch.js). On a tall phone screen
 // the same scene gets more roof above and more grass below.
+//
+// With music it is night in the stadium: lamps, crowd, goal and the board behind the goal move with the beat. See show().
 
-import { BALL_R, CX, GOAL_H, GOAL_W, GOAL_Z, clamp, easeOutBack, goalXY, pt, scale } from './pitch.js';
+import { BALL_R, CX, GOAL_H, GOAL_W, GOAL_Z, SPOT_Z, clamp, easeOutBack, goalXY, pt, scale } from './pitch.js';
 import { SAD, THUMB } from './game.js';
 import { KEEPER_Z } from './keeper.js';
+import { NEED } from './beat.js';
 
 const FILES = ['stadium-wide', 'stadium-tall', 'crowd-a', 'crowd-b', 'ball', 'icons'];
 const WIDE = { x0: -320, x1: 1600, y0: -70, y1: 830 };           // the part of the scene each picture shows
@@ -16,6 +19,14 @@ const BALL_CELL = 168, BALL_COLS = 6, BALL_FRAMES = 36, ICON_CELL = 288, ICON_CO
 const WHITE = '#fff';
 const TIMER = ['rgb(16,84,214)', 'rgb(58,26,190)', 'rgb(6,142,92)', 'rgb(224,92,12)', 'rgb(230,140,10)'];
 const GLOW = { red: [226, 28, 44], gold: [236, 150, 16], save: [96, 132, 8] };
+const SPLASH = ['#3f86ff', '#7d4dff', '#1fd08a', '#ff7a2b', '#ffc21f'];       // the colours of the targets, for the sparks
+// ------------------------------------------------------------------ the show
+const LIGHTS = { overdrive: ['255,45,75', '56,128,255'], hyperspeed: ['0,240,190', '122,96,255'], neon: ['255,46,136', '34,211,255'], drift: ['140,77,255', '255,43,78'] };     // two colours for every song
+const ROW = ['255,255,255', '70,214,255', '255,84,190', '255,196,40'];                  // the goal and the ring glow in the colour of the multiplier
+const WORD = { perfect: '#8ff4ff', great: '#9dff9a', good: '#ffd873', early: '#d2c8d8' };
+const POWER = { calm: .55, groove: .8, rest: .4, drop: 1, final: 1, run: .8, sprint: 1 };                    // how much light in each part of a song
+const LAMPS = [75, 222, 375, 887, 1041, 1187], LAMP_Y = 142, BOARD = { y0: 414, y1: 503 }, COLUMNS = 22;
+const NIGHT = 'rgb(112,102,186)';
 const PAPER = ['#ffb81c', '#ff4e4e', '#46b8ff', '#3ae28e', '#ff96ec'];
 const FONT = '"Barlow Condensed", "Arial Narrow", sans-serif';
 
@@ -27,8 +38,12 @@ export class Scene {
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.pic = {};
     this.confetti = [];
+    this.sparks = [];
     this.clock = 0;
     this.sharp = 2.3e6;                           // points of the picture, at most: full HD
+    this.rich = 2;                                // for a slow computer: 1 without light beams, 0 also with a crowd that sits still
+    this.dark = 0;                                // 0 day .. 1 night
+    this.looks = {};                              // the stadium by day and by night, see look()
   }
 
   async load(progress = () => {}) {
@@ -42,6 +57,8 @@ export class Scene {
     };
     await Promise.all([...FILES.map(one), document.fonts.load(`800 italic 40px ${FONT}`), document.fonts.load(`700 40px ${FONT}`)]);
     this.glow = Object.fromEntries(Object.entries(GLOW).map(([k, c]) => [k, glowBlob(c)]));
+    this.beams = Object.fromEntries(Object.values(LIGHTS).flat().map(c => [c, beam(c)]));
+    this.floor = Object.fromEntries(Object.values(LIGHTS).flat().map(c => [c, glowBlob(c.split(',').map(Number))]));
     this.resize();
   }
 
@@ -69,22 +86,52 @@ export class Scene {
   toPage(x, y) { const v = this.view; return [(x - v.x0) * v.s, (y - v.y0) * v.s]; }
 
   // Things that never change are drawn once, on strips as wide as the screen.
+  strip(y0, y1, paint, alpha = true) {
+    const v = this.view, top = Math.floor((y0 - v.y0) * v.k), c = newCanvas(this.canvas.width, (y1 - y0) * v.k + 2), g = c.getContext('2d', { alpha });
+    g.imageSmoothingQuality = 'high';
+    g.setTransform(v.k, 0, 0, v.k, -v.x0 * v.k, -v.y0 * v.k - top);
+    paint(g);
+    return { c, top };
+  }
+
   build() {
-    const v = this.view, inWide = v.x0 >= WIDE.x0 && v.y0 >= WIDE.y0 && v.y0 + v.H <= WIDE.y1;
-    const strip = (y0, y1, paint) => {
-      const top = Math.floor((y0 - v.y0) * v.k), c = newCanvas(this.canvas.width, (y1 - y0) * v.k + 2), g = c.getContext('2d');
-      g.imageSmoothingQuality = 'high';
-      g.setTransform(v.k, 0, 0, v.k, -v.x0 * v.k, -v.y0 * v.k - top);
-      paint(g);
-      return { c, top };
-    };
-    const whole = (g, im, r) => g.drawImage(im, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-    this.back = strip(v.y0, v.y0 + v.H, g => whole(g, this.pic[inWide ? 'stadium-wide' : 'stadium-tall'], inWide ? WIDE : TALL));
-    this.crowd = ['crowd-a', 'crowd-b'].map(n => strip(CROWD.y0, CROWD.y1, g => whole(g, this.pic[n], CROWD)));
     const [, top] = pt(0, GOAL_H + .3, GOAL_Z), [, low] = pt(0, -.15, GOAL_Z);
-    this.netSides = strip(top, low, g => netLines(g, NET.sides, .33));
-    this.netStill = strip(top, low, g => { netLines(g, NET.sides, .33); netLines(g, [NET.back], .46); });
-    this.frame = strip(top, low, goalFrame);
+    this.netSides = this.strip(top, low, g => netLines(g, NET.sides, .33));
+    this.netStill = this.strip(top, low, g => { netLines(g, NET.sides, .33); netLines(g, [NET.back], .46); });
+    this.frame = this.strip(top, low, goalFrame);
+    this.looks = {};
+  }
+
+  // The stadium: all: with the crowd that sits, band: the stands without crowd, crowd: two groups of people that can hop
+  look(night) {
+    return (this.looks[night ? 'night' : 'day'] ??= (() => {
+      const v = this.view, inWide = v.x0 >= WIDE.x0 && v.y0 >= WIDE.y0 && v.y0 + v.H <= WIDE.y1;
+      const whole = (g, im, r) => g.drawImage(im, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+      const tint = (g, only) => {
+        if (!night) return;
+        g.globalCompositeOperation = only ? 'source-atop' : 'multiply';                  // only: just the people, not the air between them
+        g.fillStyle = only ? 'rgba(20,12,60,.52)' : NIGHT;
+        g.fillRect(v.x0, v.y0, v.W, v.H);
+        if (!only) {                                               // a pool of light on the grass between ball and goal
+          const pool = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+          pool.addColorStop(0, 'rgba(120,150,255,.34)'); pool.addColorStop(.55, 'rgba(110,130,255,.14)'); pool.addColorStop(1, 'rgba(90,110,255,0)');
+          g.save();
+          g.globalCompositeOperation = 'lighter';
+          g.fillStyle = pool;
+          g.translate(CX, 610); g.scale(760, 210); g.fillRect(-1, -.42, 2, 1.42);
+          g.restore();
+        }
+        g.globalCompositeOperation = 'source-over';
+      };
+      const stands = g => { whole(g, this.pic[inWide ? 'stadium-wide' : 'stadium-tall'], inWide ? WIDE : TALL); tint(g); };
+      const crowd = ['crowd-a', 'crowd-b'].map(n => this.strip(CROWD.y0, CROWD.y1, g => { whole(g, this.pic[n], CROWD); tint(g, true); }));
+      const all = this.strip(v.y0, v.y0 + v.H, g => {
+        stands(g);
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        for (const layer of crowd) g.drawImage(layer.c, 0, layer.top);
+      }, false);
+      return { all, crowd, band: this.strip(CROWD.y0 - 12, CROWD.y1, stands, false) };
+    })());
   }
 
   paste({ c, top }, dy = 0) {
@@ -93,19 +140,39 @@ export class Scene {
     this.sceneUnits();
   }
 
+  // The goal posts are thin, so only their part of the strip is copied.
+  posts() {
+    const v = this.view, { c, top } = this.frame, g = this.ctx, hw = GOAL_W / 2 + .19;
+    const cut = (x0, y0, x1, y1) => {
+      const [ax, ay] = pt(x0, y0, GOAL_Z), [bx, by] = pt(x1, y1, GOAL_Z);
+      const x = Math.max(0, Math.floor((ax - v.x0) * v.k)), y = Math.max(0, Math.floor((ay - v.y0) * v.k) - top);
+      const w = Math.min(c.width, Math.ceil((bx - v.x0) * v.k)) - x, h = Math.min(c.height, Math.ceil((by - v.y0) * v.k) - top) - y;
+      if (w > 0 && h > 0) g.drawImage(c, x, y, w, h, x, y + top, w, h);
+    };
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    cut(-hw, GOAL_H + .18, hw, GOAL_H - .03);
+    for (const x of [-hw, hw - .23]) cut(x, GOAL_H - .03, x + .23, -.02);
+    this.sceneUnits();
+  }
+
   sceneUnits() { const v = this.view; this.ctx.setTransform(v.k, 0, 0, v.k, -v.x0 * v.k, -v.y0 * v.k); }
 
   // ------------------------------------------------------------------ one picture of the game
   // outline: the player's shape or null. mirror: the camera picture stands in the goal (start screen). debug: draw the helper lines.
-  draw(game, dt, { outline = null, mirror = false, debug = false } = {}) {
-    const g = this.ctx, b = game.ball;
+  // bars: how loud the music is, 0..1 from low to high. still: less movement, for people who set that on their computer.
+  draw(game, dt, { outline = null, mirror = false, debug = false, bars = null, still = false } = {}) {
+    const g = this.ctx, beat = game.beat, show = beat ? this.rhythm(beat, still) : null;
     this.clock += dt;
     g.globalAlpha = 1;
-    this.paste(this.back);
-    this.crowd.forEach((layer, i) => {
-      const hop = Math.abs(Math.sin(this.clock * 9.5 + i * 1.7)) * 7 * game.excite + Math.sin(this.clock * 1.6 + i * 2) * .7;
-      this.paste(layer, -hop * this.view.k);
-    });
+    this.dark = clamp(this.dark + (beat ? 1 : -1) * dt / .7, 0, 1);
+    const look = this.look(this.dark > .5), hop = !beat ? 7 * game.excite : this.rich ? show.hop : 0;
+    this.paste(look.all);
+    if (hop > .25) {                                              // somebody moves: the stands without people, then the people
+      this.paste(look.band);
+      look.crowd.forEach((layer, i) => this.paste(layer, -(beat ? Math.abs(Math.sin(Math.PI * (show.beat + i / 2))) : Math.abs(Math.sin(this.clock * 9.5 + i * 1.7))) * hop * this.view.k));
+    }
+    if (this.dark > 0 && this.dark < 1) this.dim(1 - Math.abs(this.dark * 2 - 1));                // the lamps go off for a moment
+    if (show) this.show(show, bars);
     if (game.netHit) {
       const [x, y, t] = game.netHit;
       this.paste(this.netSides);
@@ -113,33 +180,183 @@ export class Scene {
     } else this.paste(this.netStill);
 
     if (game.state === 'start') {
-      this.paste(this.frame);
+      this.posts();
       if (game.keeperOn && !mirror) game.keeper.draw(g);
       return;
     }
-    const behind = b.p[2] > GOAL_Z + .02;
-    if (behind && b.t > .06) this.ball(game);
-    for (const t of game.targets) this.target(t);
-    if (behind && b.t <= .06) this.ball(game);                    // moment of impact: the ball covers the target
-    this.paste(this.frame);
-    let front = !behind && game.state !== 'end';
-    if (front && game.keeperOn && b.p[2] > KEEPER_Z) { this.ball(game); front = false; }
+    const balls = game.state === 'end' ? [] : [...game.balls, game.ball], z = b => b.p[2], behind = balls.filter(b => z(b) > GOAL_Z + .02);
+    for (const b of behind) if (b.t > .06) this.ball(b);
+    const next = beat && game.targets.filter(t => t.state === 'live' && !t.locked).sort((a, b) => a.note.t - b.note.t)[0];
+    for (const t of game.targets) if (t !== next) this.target(t, beat, false);
+    if (next) this.target(next, beat, true);
+    for (const b of behind) if (b.t <= .06) this.ball(b);         // moment of impact: the ball covers the target
+    this.posts();
+    if (show) this.goalLight(show);
+    for (const b of balls) if (z(b) > KEEPER_Z && z(b) <= GOAL_Z + .02) this.ball(b);
     if (game.keeperOn) game.keeper.draw(g);
-    if (front) {
-      this.ball(game);
+    if (next) this.floorRing(beat, next);
+    for (const b of balls) {
+      if (z(b) > KEEPER_Z) continue;
+      this.ball(b, show);
       if (b.state === 'held') game.keeper.draw(g, true);          // his fingers are in front of the ball
     }
     for (const t of game.targets) if (t.state === 'missed') this.missed(t);
-    for (const p of game.pops) this.pop(p);
+    for (const s of game.sparks.splice(0)) this.burst(s, !!beat && !still);
+    this.flying(dt);
+    for (const p of game.pops) if (p.sub) this.cheer(p); else this.pop(p);
     if (debug && game.state !== 'end') this.helpers(game);
 
     // the player sees himself: small in the corner, or big on the grass of a tall screen
     const v = this.view, low = v.y0 + v.H, big = low > 1060;
     if (outline && game.state !== 'end' && !(debug && big)) this.player(outline, big ? CX : v.x0 + v.W - 130, low - (big ? 60 : 16), big ? Math.min(560, low - 830) : 150, .92);
-    if (game.state === 'count' && !game.waiting) this.countdown(game.t);
+    if (beat && game.state === 'play') this.gauge(beat);
+    if (game.state === 'count' && !game.waiting) { if (beat) this.countBeats(beat); else this.countdown(game.t); }
     else if (game.state === 'play' && game.t < .8) this.words('KICK!', CX, 350, 190, { big: true, alpha: Math.min(1, (.8 - game.t) / .3), shadow: 6 });
     if (game.state === 'end') this.dim(Math.min(.8, game.t * 2.4));
     this.paper(dt);
+  }
+
+  // ------------------------------------------------------------------ the show: everything that moves with the music
+  // What the lights do now. pulse: 1 on the beat, then quickly less.
+  rhythm(beat, still) {
+    const at = beat.beat, part = beat.part, first = beat.song.parts.find(p => ['drop', 'final', 'sprint'].includes(p[1]) && at >= p[0] * 4 && at < p[0] * 4 + 1);
+    const over = at > beat.song.bars * 4, wait = at < 0 ? .45 : 1, f = at - Math.floor(at), power = over ? Math.max(0, 1 - (at - beat.song.bars * 4) / 8) : POWER[part] * wait;
+    return { beat: still ? 0 : at, part, still, power, pulse: still ? .4 : Math.exp(-3.4 * f), colours: LIGHTS[beat.song.id] ?? LIGHTS.neon, mult: beat.mult,
+      hop: still ? 0 : (2 + 2.2 * beat.mult) * Math.min(1, power + .2), flash: first && !still ? Math.exp(-4.5 * (at - first[0] * 4)) : 0 };
+  }
+
+  show({ beat, pulse, power, colours, flash, still }, bars) {
+    const g = this.ctx, v = this.view;
+    g.globalCompositeOperation = 'lighter';
+    if (bars && !still) this.board(bars, colours, power);
+    if (this.rich > 1 && power > .02) {                            // the grass takes the colour of the lamps
+      g.globalAlpha = power * (.10 + .30 * pulse);
+      g.drawImage(this.floor[colours[Math.floor(beat / 4) & 1]], CX - 760, 480, 1520, 230);
+    }
+    if (this.rich > 1 && power > .02) {
+      const slow = Math.sin(beat * Math.PI / 8), turn = Math.floor(beat / 4);
+      LAMPS.forEach((x, i) => {
+        const out = Math.sign(x - CX), swing = still ? 0 : Math.sin(beat * Math.PI / 4 + i * 1.05) * .30, on = power > .6 || (i + turn) % 2 === 0;
+        if (!on || x < v.x0 - 60 || x > v.x0 + v.W + 60) return;
+        const im = this.beams[colours[(i + turn) % 2]], a = -out * (.42 + .1 * slow) + swing, c = Math.cos(a) * v.k, s = Math.sin(a) * v.k;
+        g.globalAlpha = power * (.34 + .66 * pulse);
+        g.setTransform(c, s, -s, c, (x - v.x0) * v.k, (LAMP_Y - v.y0) * v.k);
+        g.drawImage(im, -150, 0, 300, 470);
+      });
+      this.sceneUnits();
+    }
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+    if (flash > .03) { g.fillStyle = `rgba(255,255,255,${.38 * flash})`; g.fillRect(v.x0, v.y0, v.W, v.H); }
+  }
+
+  // The dark board behind the goal shows the music, low tones in the middle.
+  board(bars, colours, power) {
+    const g = this.ctx, v = this.view, step = 21, n = bars.length;
+    colours.forEach((col, side) => {
+      g.beginPath();
+      for (let i = side; i * step < v.W / 2 + step; i += 2) {
+        const h = Math.max(.06, bars[Math.min(n - 1, i)] * (i < n ? 1 : Math.exp(-(i - n + 1) / 5))) * (BOARD.y1 - BOARD.y0);
+        for (const sg of i ? [-1, 1] : [1]) { g.moveTo(CX + sg * i * step, BOARD.y1); g.lineTo(CX + sg * i * step, BOARD.y1 - h); }
+      }
+      g.strokeStyle = `rgba(${col},${.4 + .5 * power})`;
+      g.lineWidth = step - 5;
+      g.lineCap = 'butt';
+      g.setLineDash([5.5, 2.5]);
+      g.stroke();
+    });
+    g.setLineDash([]);
+  }
+
+  // The goal glows in the colour of the multiplier.
+  goalLight({ mult, pulse, power }) {
+    const g = this.ctx, hw = GOAL_W / 2 + .075, a = (.35 + .65 * pulse) * (.35 + .65 * power) * (mult > 1 ? 1 : .45);
+    const [x0, y0] = pt(-hw, 0, GOAL_Z), [x1, y1] = pt(hw, GOAL_H + .075, GOAL_Z);
+    g.globalCompositeOperation = 'lighter';
+    g.lineJoin = 'round';
+    g.beginPath();
+    g.moveTo(x0, y0); g.lineTo(x0, y1); g.lineTo(x1, y1); g.lineTo(x1, y0);
+    for (const [w, k] of [[50, .10], [32, .15], [19, .34]]) { g.strokeStyle = `rgba(${ROW[mult - 1]},${k * a})`; g.lineWidth = w; g.stroke(); }
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  // The ring around the target and the one around the ball close at the same time. Then the player kicks.
+  floorRing(beat, t) {
+    const near = clamp(beat.ring(t), 0, 1), g = this.ctx, [x, y] = pt(0, 0, SPOT_Z), r = 62 + 330 * near;
+    g.strokeStyle = near < .06 ? '#ffd45a' : 'rgba(255,255,255,.85)';
+    g.globalAlpha = clamp(1.15 - near, .12, 1);
+    g.lineWidth = 3 + 7 * (1 - near) ** 2;
+    g.beginPath();
+    g.ellipse(x, y, r, r * .24, 0, 0, 7);
+    g.stroke();
+    g.globalAlpha = 1;
+  }
+
+  // How many times the points count, and how far it is to the next step. It is drawn once and then copied until it changes.
+  gauge(beat) {
+    const v = this.view, low = v.y0 + v.H, room = v.W >= 1190, x = room ? (v.x0 + 188) / 2 : v.x0 + 92, y = room ? 345 : Math.min(low - 150, 660), m = beat.mult;
+    const since = beat.t - (beat.raised ?? -9), grow = since < .35 ? 1 + .45 * (1 - since / .35) : 1, key = [m, beat.fill, beat.combo, v.k].join();
+    if (this.gaugeKey !== key) {
+      const c = (this.gaugePic ??= newCanvas(1, 1)), g = c.getContext('2d'), main = this.ctx, col = `rgb(${ROW[m - 1]})`, full = m === 4 ? 1 : beat.fill / NEED[m - 1];
+      this.gaugeKey = key;
+      c.width = Math.ceil(170 * v.k); c.height = Math.ceil(240 * v.k);                  // this also clears it
+      g.setTransform(v.k, 0, 0, v.k, 85 * v.k, 85 * v.k);
+      const circle = (r, from = 0, to = 7) => { g.beginPath(); g.arc(0, 0, r, from, to); };
+      g.fillStyle = 'rgba(18,14,24,.72)'; circle(65); g.fill();
+      g.lineWidth = 9;
+      g.strokeStyle = 'rgba(255,255,255,.18)'; circle(56); g.stroke();
+      if (full > 0) { g.strokeStyle = col; circle(56, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * full); g.stroke(); }
+      this.ctx = g;
+      this.words(`×${m}`, -2, 3, 64, { big: true, color: col });
+      if (beat.combo > 1) { this.words(String(beat.combo), 0, 100, 46, { big: true, shadow: 3 }); this.words('in a row', 0, 132, 25, { shadow: 2 }); }
+      this.ctx = main;
+    }
+    this.ctx.drawImage(this.gaugePic, x - 85 * grow, y - 85 * grow, this.gaugePic.width / v.k * grow, this.gaugePic.height / v.k * grow);
+  }
+
+  countBeats(beat) {
+    const at = beat.beat, step = beat.song.countIn / 4, n = at >= -3 * step ? -Math.floor(at / step) : 0, f = (at / step + 4) % 1, v = this.view;
+    this.dim(.3);
+    if (!n) return this.words(beat.song.name, CX, 360, Math.min(170, v.W * 1.9 / beat.song.name.length), { big: true, alpha: clamp((-3 - at / step) * 5, 0, 1), color: `rgb(${LIGHTS[beat.song.id]?.[0] ?? '255,255,255'})`, shadow: 6 });
+    this.words(String(n), CX, 372, 250 + 90 * Math.exp(-7 * f), { big: true, alpha: Math.min(1, (1 - f) * 5), shadow: 7 });
+  }
+
+  // "PERFECT" and the points
+  cheer({ x, y, text, sub, t, kind }) {
+    const [px, py] = pt(x, y + .55 * (1 - Math.exp(-3 * t)), GOAL_Z), a = clamp(Math.min(t / .05, (1.05 - t) / .3), 0, 1), grow = easeOutBack(t / .18), size = kind === 'perfect' ? 66 : 54;
+    const half = text.length * size * .22, cx = clamp(px, this.view.x0 + half + 14, this.view.x0 + this.view.W - half - 14);
+    this.words(text, cx, py, size * grow, { big: true, alpha: a, color: WORD[kind], shadow: 4 });
+    this.words(sub, cx, py + size * .78, 44 * grow, { big: true, alpha: a, shadow: 3 });
+  }
+
+  // A target bursts.
+  burst({ x, y, colour, strong }, many) {
+    const [px, py] = pt(x, y, GOAL_Z), n = many ? (strong ? 26 : 16) : 0, R = (a, b) => a + (b - a) * Math.random();
+    for (let i = 0; i < n; i++) {
+      const a = R(0, 2 * Math.PI), v = R(120, strong ? 560 : 420);
+      this.sparks.push({ x: px, y: py, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 90, t: 0, life: R(.35, .75), size: R(4, 11), col: i % 4 ? SPLASH[colour] : WHITE });
+    }
+    if (many) this.sparks.push({ x: px, y: py, t: 0, life: .38, wave: strong ? 190 : 130, col: strong ? WORD.perfect : WHITE });
+  }
+
+  flying(dt) {
+    const g = this.ctx;
+    for (const s of this.sparks) {
+      s.t += dt;
+      const f = 1 - s.t / s.life;
+      if (f <= 0) continue;
+      g.globalAlpha = Math.min(1, f * 1.6);
+      if (s.wave) {
+        g.strokeStyle = s.col; g.lineWidth = 9 * f;
+        g.beginPath(); g.arc(s.x, s.y, 40 + s.wave * (1 - f * f), 0, 7); g.stroke();
+        continue;
+      }
+      s.vy += 700 * dt; s.x += s.vx * dt; s.y += s.vy * dt;
+      g.fillStyle = s.col;
+      g.fillRect(s.x - s.size * f / 2, s.y - s.size * f / 2, s.size * f, s.size * f);
+    }
+    g.globalAlpha = 1;
+    this.sparks = this.sparks.filter(s => s.t < s.life);
   }
 
   dim(a) {
@@ -189,9 +406,12 @@ export class Scene {
     g.globalAlpha = 1;
   }
 
-  target(t) {
+  target(t, beat = null, next = true) {
     const g = this.ctx, size = t.r * 2 * scale(GOAL_Z) / .72;      // the splash fills about 72% of its picture
     let [x, y] = pt(t.x, t.y, GOAL_Z);
+    if (beat && t.state === 'hit') return this.icon(t.icon, x, y, size * (1 + 1.1 * t.stateT / .16), clamp(1 - t.stateT / .16, 0, 1) * .8);
+    if (t.state === 'lost') return this.icon(t.icon, x, y, size * (1 - .4 * t.stateT / .25), clamp(1 - t.stateT / .25, 0, 1));
+    if (beat && t.state === 'live') return this.beatTarget(t, beat, next, x, y, size);
     if (t.state === 'hit') return this.icon(THUMB, x, y, size * (.55 + .53 * easeOutBack(t.stateT / .2)), clamp((1 - t.stateT) / .25, 0, 1));
     if (t.state !== 'live') return this.icon(SAD, x, y, size * (.8 + .2 * easeOutBack(t.stateT / .2)), clamp((.85 - t.stateT) / .25, 0, 1));
     const pop = easeOutBack(t.age / .28);
@@ -211,6 +431,19 @@ export class Scene {
     arc(0, 1, .14, '#fafafa');
     const f = Math.max(0, t.left / t.life);
     if (f > .01) arc(.015, .015 + .97 * f, .09, TIMER[t.colour]);
+  }
+
+  // With music: a ring closes around the target. When both touch, the player kicks.
+  beatTarget(t, beat, next, x, y, size) {
+    const g = this.ctx, near = beat.ring(t), r = t.r * scale(GOAL_Z) * 1.16, pop = easeOutBack(t.age / .25), f = beat.beat - Math.floor(beat.beat);
+    const late = near < 0 && !t.locked ? clamp(1 + near * 4 * beat.one / .5, .25, 1) : 1;         // it fades when its beat is over
+    this.icon(t.icon, x, y, size * pop * (next ? 1 + .07 * Math.exp(-4 * f) : .82), next ? late : .62);
+    if (t.locked) return;
+    const line = (radius, wide, col, a) => { g.globalAlpha = a; g.strokeStyle = col; g.lineWidth = wide; g.beginPath(); g.arc(x, y, radius, 0, 7); g.stroke(); };
+    if (next) line(r, 3, WHITE, .55 * late);
+    if (near > 0) line(r * (1 + 1.75 * Math.min(1, near)), next ? 4 + 5 * (1 - near) ** 2 : 3, WHITE, clamp(1.2 - near, .15, 1) * (next ? 1 : .45));
+    else if (near > -.06) line(r * (1 - near * 2), 10, '#ffd45a', 1 + near * 12);
+    g.globalAlpha = 1;
   }
 
   missed(t) {
@@ -234,14 +467,15 @@ export class Scene {
     this.ctx.globalAlpha = 1;
   }
 
-  ball(game) {
-    const g = this.ctx, b = game.ball;
+  ball(b, show = null) {
+    const g = this.ctx;
     let [x, y, z] = b.p, grow = 1;
     if (b.trail.length > 2) this.trail(b);
     if (b.state === 'ready') {
       grow = easeOutBack(b.t / .22);
       if (grow < .05) return;
       y = BALL_R * grow;
+      if (show && !show.still) { const f = show.beat - Math.floor(show.beat); y += .32 * f * (1 - f); }        // it hops and lands on every beat
     }
     const [px, py] = pt(x, y, z), r = BALL_R * scale(z) * grow, [sx, sy] = pt(x, 0, z);
     const h = Math.max(0, 1 - (y - BALL_R) / 2.2);                 // shadow on the grass
@@ -387,6 +621,21 @@ function goalFrame(g) {
   c.addColorStop(0, 'rgb(252,252,255)'); c.addColorStop(.5, 'rgb(252,252,255)'); c.addColorStop(1, 'rgb(178,174,207)');
   g.fillStyle = c;
   g.fillRect(xa, ya, xb - xa, yb - ya);
+}
+
+// The light of one lamp: narrow at the top, wide and weak at the bottom.
+function beam(col, w = 150, h = 235) {
+  const c = newCanvas(w, h), g = c.getContext('2d'), down = g.createLinearGradient(0, 0, 0, h);
+  down.addColorStop(0, `rgba(${col},.95)`); down.addColorStop(.25, `rgba(${col},.5)`); down.addColorStop(1, `rgba(${col},0)`);
+  g.fillStyle = down;
+  for (let i = 0; i < 9; i++) {                                    // softer at its sides
+    const t = 1 - i / 9;
+    g.globalAlpha = .16;
+    g.beginPath();
+    g.moveTo(w / 2 - 6 * t, 0); g.lineTo(w / 2 + 6 * t, 0); g.lineTo(w / 2 + w * .48 * t, h); g.lineTo(w / 2 - w * .48 * t, h);
+    g.fill();
+  }
+  return c;
 }
 
 function glowBlob([r, gr, b], n = 128) {

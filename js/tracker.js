@@ -11,7 +11,8 @@ const FILES = {
 };
 
 const DARK = 65;                                 // below this brightness (0..255) the pictures are made brighter
-const CHOICE = 'air-penalty-engine-2';           // where the browser keeps what works best here: GPU or CPU
+const QUICK = 42;                                // ms for one picture. If the processor needs less, it does the body tracking
+const CHOICE = 'air-penalty-engine-3';           // where the browser keeps what works best here: GPU or CPU
 const TURNS = 'air-penalty-turns';               // which cameras lie on their side
 const CAMERA = 'air-penalty-camera';             // and which camera the player chose
 
@@ -50,6 +51,7 @@ export class Tracker {
     this.lamp = document.createElement('canvas');
     this.turn = 0;                                // quarter turns to the right that make the camera picture upright
     this.quiet = () => true;                      // the game says no while a round is running
+    this.expects = () => false;                   // with music the game says yes when a kick should come about now
     this.video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, autoplay: true });
     this.video.className = 'camera-feed';         // must be in the page, or some phones stop it
     this.video.setAttribute('aria-hidden', 'true');
@@ -109,18 +111,18 @@ export class Tracker {
     return new Blob(parts, { type });
   }
 
-  // Starts MediaPipe: graphics card first, then the processor. In a worker if the browser can do that.
+  // Starts MediaPipe on the processor, or on the graphics card if that was better here before. In a worker if the browser can do that.
   async openEngine() {
     const files = await this.download();
     const wish = new URLSearchParams(location.search).get('engine')?.toUpperCase() ?? store.get(CHOICE);
-    const order = this.badCard || wish === 'CPU' || (!wish && noGraphicsCard()) ? ['CPU', 'GPU'] : ['GPU', 'CPU'];
+    const order = wish === 'GPU' && !this.badCard ? ['GPU', 'CPU'] : ['CPU', 'GPU'];
     let last;
     for (const Kind of [WorkerEngine, PageEngine]) for (const delegate of order) {
       const engine = new Kind();
       try {
         await engine.open(files, delegate);
         this.setEngine(engine, delegate);
-        this.check = wish ? null : { files, ms: [], tries: 0 };   // still to check: is the graphics card fast and right?
+        this.check = wish || this.badCard || delegate === 'GPU' || noGraphicsCard() ? null : { files, ms: [] };       // still to check: is the processor fast enough?
         return;
       } catch (e) {
         last = e;
@@ -167,41 +169,54 @@ export class Tracker {
     return true;
   }
 
-  // Without a good driver a graphics card can be slower than the processor, or find wrong body points.
-  // So once both look at the same picture, and the better one is remembered.
+  // The graphics card has to draw the game. When it also looks for the body, the game can stand still for a moment again
+  // and again. So the processor does it if it is fast enough. If not, both look at the same picture, and the better one
+  // is remembered. A graphics card without a good driver can also find wrong body points.
   async compare() {
     const c = this.check;
-    if (!c || this.delegate !== 'GPU' || c.other) return;
+    if (!c || c.other) return;
     c.ms.push(this.lastMs);
-    const slow = c.ms.length > 3 && Math.min(...c.ms) > 150, seen = this.bodySeen && this.feetSeen;
-    if (!slow && (c.ms.length < (seen ? 24 : 90) || !this.quiet())) return;
+    if (c.ms.length < 20) return;
+    if (median(c.ms.slice(5)) <= QUICK) { store.set(CHOICE, 'CPU'); this.check = null; return; }
+    if (!(this.bodySeen && this.feetSeen) && c.ms.length < 90) return;
+    if (!this.quiet()) return;
     const other = c.other = new this.engine.constructor(), engine = this.engine;
     let picture = null;
     try {
-      await other.open(c.files, 'CPU');                       // meanwhile the game goes on
+      await other.open(c.files, 'GPU');                       // meanwhile the game goes on
       this.paused = true;                                     // no other work while the clock runs
       while (this.busy && this.engine === engine) await sleep(5);
       if (this.engine !== engine || !this.running) return this.later(c);
       this.busy = true;
       picture = await this.snapshot();
-      const run = async (e, n) => {
-        const list = [];
-        for (let i = 0; i < n; i++) list.push(await e.time(picture));
-        return { ms: median(list.slice(2).map(r => r.ms)), body: list.at(-1).body };
+      // For about a second as many pictures as the camera sends. frame: how long one picture of the game takes meanwhile
+      const run = async e => {
+        const list = [], frames = [], end = now() + .9;
+        let last = 0, on = true;
+        const count = t => { if (last) frames.push(t - last); last = t; if (on) requestAnimationFrame(count); };
+        requestAnimationFrame(count);
+        while (list.length < 5 || (now() < end && list.length < 40)) {
+          const t = now();
+          list.push(await e.time(picture));
+          await sleep(33 - (now() - t) * 1000);
+        }
+        on = false;
+        return { ms: median(list.slice(2).map(r => r.ms)), body: list.at(-1).body, frame: frames.reduce((a, b) => a + b, 0) / Math.max(1, frames.length) };
       };
-      const gpu = await run(engine, 5), cpu = await run(other, 5), wrong = cpu.body && !(apart(gpu.body, cpu.body) < .16);
+      const cpu = await run(engine), gpu = await run(other), wrong = cpu.body && !(apart(gpu.body, cpu.body) < .16);
       if (this.engine !== engine) return this.later(c);
-      const winner = wrong || cpu.ms < gpu.ms * .85 ? 'CPU' : 'GPU', sure = wrong || cpu.body || gpu.body;
+      const best = Math.min(cpu.frame, gpu.frame), cost = r => r.ms + 2.5 * (r.frame - best);
+      const winner = !wrong && cost(gpu) < cost(cpu) * .9 ? 'GPU' : 'CPU';
       if (wrong) console.warn('Body tracking: the graphics card finds wrong points, so the processor does it');
-      this.setEngine(winner === 'CPU' ? other : engine, winner);
-      (winner === 'CPU' ? engine : other).close();
-      this.ms = (winner === 'CPU' ? cpu : gpu).ms;
-      if (sure) store.set(CHOICE, winner);
-      this.check = sure || winner === 'CPU' || ++c.tries > 2 ? null : { files: c.files, ms: [], tries: c.tries };        // nobody was in the picture: later again
-    } catch (e) {
+      this.setEngine(winner === 'GPU' ? other : engine, winner);
+      (winner === 'GPU' ? engine : other).close();
+      this.ms = (winner === 'GPU' ? gpu : cpu).ms;
+      if (cpu.body || gpu.body) store.set(CHOICE, winner);    // nobody in the picture: check again next time
+      this.check = null;
+    } catch {                                                 // no graphics card for this, so the processor goes on
       other.close();
       this.check = null;
-      if (this.engine === engine) this.setEngine(engine, 'GPU');
+      if (this.engine === engine) this.setEngine(engine, 'CPU');
     } finally {
       picture?.close();
       if (this.paused) { this.busy = this.paused = false; this.pump(); }
@@ -396,6 +411,7 @@ export class Tracker {
     this.handUp = this.handT !== null && t - this.handT > .45;
     this.placeT = this.headSeen && this.feetSeen ? this.placeT ?? t : null;
     this.placed = this.placeT !== null && t - this.placeT > .4;
+    this.detector.expect = this.expects(t);
     const kick = c.whole ? this.detector.update(t, xy.map(p => [p[0] * k, p[1] * k]), world, vis, 480) : null;
     if (kick) { this.kicks.push(kick); if (this.kicks.length > 4) this.kicks.shift(); }
     if (body.outline) this.keepOutline(body.outline);
@@ -414,7 +430,7 @@ export class Tracker {
   // The newest camera picture, upright. In a dark room it is made smaller, which removes the noise of the camera, and brighter.
   snapshot() {
     const v = this.video, t = now();
-    if (t - this.lightT > .4) { this.lightT = t; this.measureLight(); }
+    if (t - this.lightT > (this.dark ? .4 : .8)) { this.lightT = t; this.measureLight(); }
     const W = v.videoWidth, H = v.videoHeight, fit = Math.min(1, 800 / Math.max(W, H));         // MediaPipe needs no big pictures
     if (!this.dark && !this.turn) return fit < 1 ? createImageBitmap(v, { resizeWidth: Math.round(W * fit), resizeHeight: Math.round(H * fit) }) : createImageBitmap(v);
     const c = this.lamp, small = fit * (!this.dark ? 1 : this.light < 40 ? .45 : .7), w = Math.round(W * small), h = Math.round(H * small);
