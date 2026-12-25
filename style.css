@@ -9,11 +9,11 @@
 :root {
   --ink: #120e18; --panel: #1e1726; --edge: #544a5e; --soft: #d2c8d8; --dim: #a498ae;
   --amber: #ffb81c; --left: #54ccff; --good: #68e898; --warn: #ffc454; --bad: #ff8484;
-  --u: min(100vw / 1000, 100vh / 720);
-  --u: min(100vw / 1000, 100dvh / 720);
+  --vh: 1vh; --u: min(100vw / 1000, 100 * var(--vh) / 720);
   --gap: max(14px, calc(var(--u) * 26));
   --t: env(safe-area-inset-top, 0px); --r: env(safe-area-inset-right, 0px); --b: env(safe-area-inset-bottom, 0px); --l: env(safe-area-inset-left, 0px);
 }
+@supports (height: 1dvh) { :root { --vh: 1dvh; } }          /* the really visible height on phones. Older browsers do not know it */
 @media (max-aspect-ratio: 1/1) { :root { --u: calc(100vw / 640); } }
 
 * { box-sizing: border-box; margin: 0; }
@@ -108,7 +108,7 @@ body:not([data-screen="count"], [data-screen="play"]) #hud { display: none; }
 #stop { pointer-events: auto; margin-left: calc(var(--u) * 14); }
 #stop svg { width: .7em; height: .7em; fill: none; stroke: currentColor; stroke-width: 3.4; stroke-linecap: round; }
 #hint {
-  position: fixed; top: calc(var(--u) * 100 + var(--t)); left: 50%; translate: -50% 0; max-width: calc(100vw - 2 * var(--gap));
+  position: fixed; top: calc(var(--u) * 100 + var(--t)); left: 50%; transform: translateX(-50%); max-width: calc(100vw - 2 * var(--gap));
   padding: .34em 1em .4em; font-size: max(21px, calc(var(--u) * 38)); line-height: 1.12; text-align: center; text-wrap: balance;
   background: rgb(18 14 24 / .9); border-radius: 4px; pointer-events: none;
 }
@@ -140,6 +140,7 @@ body:not([data-screen="count"], [data-screen="play"]) #hud { display: none; }
 #test header { grid-area: head; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
 #test h2 { font-size: calc(var(--f) * 1.9); line-height: 1; }
 #t-state { font-size: calc(var(--f) * 1.7); line-height: 1; }
+#t-about { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: calc(var(--f) * .95); }
 .t-cam { grid-area: cam; position: relative; min-height: 0; background: #08060c; border-radius: 4px; overflow: hidden; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 .t-cam canvas { width: 100%; height: 100%; min-height: 0; display: block; position: absolute; inset: 0 0 2.2em; height: calc(100% - 2.2em); }
 #t-off { grid-row: 1; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 16px; text-align: center; position: relative; }
@@ -190,7 +191,7 @@ body:not([data-screen="count"], [data-screen="play"]) #hud { display: none; }
 #mini td + td { text-align: right; font-variant-numeric: tabular-nums; }
 #m-speed { color: var(--soft); margin-top: .3em; white-space: nowrap; }
 
-#toast { position: fixed; left: 50%; bottom: calc(var(--u) * 60 + var(--b)); translate: -50% 0; padding: .4em 1.1em; color: var(--ink); background: #fff; border-radius: 4px; max-width: 92vw; text-align: center; pointer-events: none; z-index: 5; }
+#toast { position: fixed; left: 50%; bottom: calc(var(--u) * 60 + var(--b)); transform: translateX(-50%); padding: .4em 1.1em; color: var(--ink); background: #fff; border-radius: 4px; max-width: 92vw; text-align: center; pointer-events: none; z-index: 5; }
 
 /* ---------------------------------------------------------------- squarer screens: settings in one row at the bottom */
 @media (max-aspect-ratio: 5/3), (max-height: 420px) {
@@ -212,7 +213,7 @@ body:not([data-screen="count"], [data-screen="play"]) #hud { display: none; }
   h1 { font-size: min(calc(var(--u) * 172), 12vh); line-height: .8; }
   .title p { max-width: 21em; font-size: max(17px, calc(var(--u) * 31)); text-wrap: balance; }
   .actions { bottom: calc(var(--u) * 22 + 118px + var(--b)); padding: 0 var(--gap); }
-  #see { --tall: clamp(110px, 80.8vh - 346px, 108vw); --tall: clamp(110px, 80.8dvh - 346px, 108vw); }
+  #see { --tall: clamp(110px, 80.8 * var(--vh) - 346px, 108vw); }
   .side { display: grid; bottom: calc(14px + var(--b)); gap: 9px; }
   .side.left #best { position: static; }
   .spot { grid-template-columns: 1fr 1fr; gap: 12px 14px; }
@@ -239,6 +240,7 @@ body:not([data-screen="count"], [data-screen="play"]) #hud { display: none; }
 @media (max-aspect-ratio: 1/1), (max-width: 900px) {
   #test { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(7, max-content); --f: 16px; padding-left: calc(12px + var(--l)); padding-right: calc(12px + var(--r));
     grid-template-areas: "head head" "cam cam" "rules rules" "checks checks" "graph graph" "side goal" "foot foot"; }
+  #test header { flex-wrap: wrap; gap: 4px 16px; } #t-about { order: 1; flex: 1 0 100%; white-space: normal; }
   #test h2 { font-size: 24px; } #t-state { font-size: 20px; text-align: right; }
   .t-cam { height: min(52vh, 96vw); }
   #test figure canvas { flex: none; height: 150px; }

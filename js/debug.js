@@ -21,6 +21,14 @@ const rows = (lift, speed) => [
   ['Foot speed', 'speed', .5, speed * .5, true, v => `${v.toFixed(1)} m/s`, 7],
 ];
 
+// This browser and system, for example "Chrome 126, Android".
+const BROWSERS = { Edg: 'Edge', EdgA: 'Edge', OPR: 'Opera', SamsungBrowser: 'Samsung Internet', Firefox: 'Firefox', CriOS: 'Chrome', Chrome: 'Chrome', Version: 'Safari' };
+const THIS = (() => {
+  const ua = navigator.userAgent, key = Object.keys(BROWSERS).find(k => ua.includes(`${k}/`));
+  const system = ua.match(/Android|Windows|iPhone|iPad|CrOS|Mac OS|Linux/);
+  return [key && `${BROWSERS[key]} ${parseInt(ua.split(`${key}/`)[1], 10)}`, system?.[0]].filter(Boolean).join(', ');
+})();
+
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 const setColor = (el, col) => { if (el.dataset.c !== col) { el.dataset.c = col; el.style.color = col; } };
 
@@ -74,6 +82,7 @@ export class Debug {
   drawTest() {
     const tr = this.tracker, d = tr.detector;
     const [msg, col] = !tr.running ? ['', SOFT] : !tr.ready ? ['Loading', WARN] : !tr.bodySeen ? ['Nobody in the picture', WARN] : this.flash > 0 ? ['Kick!', GOOD] : STATE[d.state];
+    setText($('t-about'), this.about());
     setText($('t-state'), msg);
     setColor($('t-state'), col);
     const [tip, tipCol] = this.tip();
@@ -94,6 +103,14 @@ export class Debug {
     this.goal();
     setText($('t-sens'), d.sensitivity.toFixed(1));
     $('t-other').hidden = tr.cameras.length < 2;
+    $('t-turn').hidden = !tr.running;
+  }
+
+  // This camera and this browser in one line. When something does not work, a photo of this screen tells everything.
+  about() {
+    const tr = this.tracker, v = tr.video;
+    if (!tr.running || !v.videoWidth) return THIS;
+    return `${tr.cameraName || 'Camera'}, ${v.videoWidth} x ${v.videoHeight}${tr.turn ? `, turned ${tr.turn * 90}°` : ''}. ${THIS}`;
   }
 
   // One line of help for the most important problem.
@@ -106,7 +123,7 @@ export class Debug {
     if (tr.light < 4) return ['The picture is black. Is the lens covered?', BAD];
     if (!tr.bodySeen) return ['No body found. Stand in front of the camera, from head to feet in the picture', BAD];
     if (!tr.headSeen) return ['Your head is cut off. Tilt the camera up a little, or step back', BAD];
-    if (!tr.feetSeen) return ['Your feet are cut off. Tilt the camera down a little, or step back', BAD];
+    if (!tr.feetSeen) return ['Your feet are cut off. Tilt the camera down, or step back', BAD];
     if (tr.light < 40) return ['It is dark. More light makes tracking better', WARN];
     if (tr.fps && tr.fps < 9) return ['Body tracking is slow here. Close other apps and browser tabs', WARN];
     if (tr.distance() < .38) return ['You are far away. Come a little closer', WARN];
@@ -268,7 +285,7 @@ export class Debug {
       g.lineJoin = 'round';
       g.beginPath(); g.moveTo(x0, y0 + gh); g.lineTo(x0, y0); g.lineTo(x0 + gw, y0); g.lineTo(x0 + gw, y0 + gh); g.stroke();
       this.kicks.forEach((k, i) => {
-        const [mx, my] = Game.aimMetres(k), last = i === this.kicks.length - 1;
+        const [mx, height] = Game.aimMetres(k), my = height ?? GOAL_H * .3, last = i === this.kicks.length - 1;
         g.globalAlpha = last ? 1 : .3 + .4 * i / this.kicks.length;
         g.fillStyle = LEG[k.leg];
         g.beginPath(); g.arc(x0 + gw * (mx / GOAL_W + .5), y0 + gh * (1 - my / GOAL_H), last ? 7 + 8 * this.flash : 5, 0, 7); g.fill();
@@ -280,7 +297,7 @@ export class Debug {
     if (!q || el.dataset.n === String(this.count)) return;
     el.dataset.n = this.count;
     const side = Math.abs(q.aimX) < .2 ? 'middle' : `${q.aimX > 0 ? 'right' : 'left'} ${(Math.abs(q.aimX) * 100).toFixed(0)}%`;
-    const high = q.aimY < .33 ? 'low' : q.aimY < .67 ? 'middle height' : 'high';
+    const high = q.aimY === null ? 'height by the game' : q.aimY < .33 ? 'low' : q.aimY < .67 ? 'middle height' : 'high';
     const b = document.createElement('b');
     b.textContent = `Kick ${this.count}: ${LEG_NAME[q.leg]} leg`;
     b.style.color = LEG[q.leg];

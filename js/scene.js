@@ -28,6 +28,7 @@ export class Scene {
     this.pic = {};
     this.confetti = [];
     this.clock = 0;
+    this.sharp = 2.3e6;                           // points of the picture, at most: full HD
   }
 
   async load(progress = () => {}) {
@@ -47,7 +48,7 @@ export class Scene {
   // ------------------------------------------------------------------ size
   resize() {
     const w = Math.max(1, this.canvas.clientWidth), h = Math.max(1, this.canvas.clientHeight);
-    const dense = Math.min(devicePixelRatio || 1, 2, Math.sqrt(2.3e6 / (w * h)));     // sharp, but never more than full HD
+    const dense = Math.min(devicePixelRatio || 1, 2, Math.sqrt(this.sharp / (w * h)));
     const tall = w / h < 1000 / 720;
     const s = tall ? Math.max(w / 1000, h / 2290) : Math.max(h / 720, w / 1900);      // page points per scene point
     const W = w / s, H = h / s;
@@ -135,7 +136,7 @@ export class Scene {
     // the player sees himself: small in the corner, or big on the grass of a tall screen
     const v = this.view, low = v.y0 + v.H, big = low > 1060;
     if (outline && game.state !== 'end' && !(debug && big)) this.player(outline, big ? CX : v.x0 + v.W - 130, low - (big ? 60 : 16), big ? Math.min(560, low - 830) : 150, .92);
-    if (game.state === 'count') this.countdown(game.t);
+    if (game.state === 'count' && !game.waiting) this.countdown(game.t);
     else if (game.state === 'play' && game.t < .8) this.words('KICK!', CX, 350, 190, { big: true, alpha: Math.min(1, (.8 - game.t) / .3), shadow: 6 });
     if (game.state === 'end') this.dim(Math.min(.8, game.t * 2.4));
     this.paper(dt);

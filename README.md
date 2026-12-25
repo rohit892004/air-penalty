@@ -32,6 +32,16 @@ Press **Test body tracking**. It shows your body points, the picture speed, the 
 - Small kicks count too, when the other foot stands still and the foot comes back to its place.
 - **Save report** writes the last 30 seconds as numbers to a file, without any picture. It helps to find the reason.
 
+## On a big touch panel with a webcam
+
+1. Put the webcam in the middle of the panel, on top of it or below it. Tilt it until the frame on the start screen is green.
+2. Wrong camera? Press **Other camera**. The browser remembers it.
+3. Stand 2.5 to 3 metres back and hold one hand next to your head. Or press **Start** and walk back: the countdown waits until the camera sees you from head to feet.
+
+- From the top of a panel the camera looks down, and a kicking foot goes down in the picture and not up. The game knows both. It can not see the height of such a kick, so it chooses the height itself.
+- Some Android panels turn the picture of a webcam on its side. The game turns it upright after one second. If it does not, press **Turn picture** in the body tracking test.
+- Still a problem? Open **Test body tracking** and take a photo of the whole screen. The line at the top names the camera and the browser.
+
 ## Run it on your computer
 
 Camera access needs `https://` or `localhost`, so opening `index.html` with a double-click does not work.
@@ -48,7 +58,7 @@ Then open the address it prints.
 | --- | --- |
 | Round time, prizes, target time, how much the ball helps you | top of `js/game.js` |
 | Goalkeeper speed for each level | `SKILL` in `js/keeper.js` |
-| How high and fast a foot must move to count as a kick | `RULES` in `js/kicks.js` |
+| How high and fast a foot must move to count as a kick | `RULES` in `js/kicks.js`, and `ABOVE` for a camera that looks down |
 | Colours and text size | top of `style.css` |
 
 `?seconds=90` in the address makes the round longer. `?engine=cpu` makes body tracking use the processor and not the graphics card.

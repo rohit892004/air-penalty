@@ -12,6 +12,7 @@ export const BONUS_CHANCE = 0.12;                                     // how oft
 export const ASSIST = { easy: 2.4, normal: 1.3, hard: 0.7 };          // metres the ball may bend to a target
 // ====================================================================================
 
+const WAIT = 8;                          // the countdown waits so many seconds for a player who still walks back
 export const LEVELS = Object.keys(ASSIST);
 const G = 9.8;
 const FLAT = 1.12;                       // how the ball slows down on its way
@@ -88,6 +89,7 @@ export class Game {
     if (state === 'count') {
       this.resetRound();
       this.lastTick = 4;
+      this.waited = 0;
     } else if (state === 'play') {
       this.sound('whistle');
     } else if (state === 'end') {
@@ -129,7 +131,8 @@ export class Game {
   }
 
   // Where on the goal a tracked kick points to, in metres.
-  static aimMetres(kick) { return [kick.aimX * 3.2, .35 + 1.7 * kick.aimY]; }
+  // The height is null when the camera hangs too high to see it.
+  static aimMetres(kick) { return [kick.aimX * 3.2, kick.aimY === null ? null : .35 + 1.7 * kick.aimY]; }
 
   // Place of the flying ball. s = 0 at the spot, 1 on the goal line.
   ballPath(s) {
@@ -143,14 +146,14 @@ export class Game {
   shoot(x, y, power, assist) {
     if (this.state !== 'play' || this.ball.state !== 'ready') return false;
     this.kicks++;
-    const raw = [x, y];
     let aim = null, best = assist;
     for (const t of this.targets) {
       if (t.state !== 'live' || t.left <= 0) continue;
-      const d = Math.hypot(x - t.x, .55 * (y - t.y));
+      const d = y === null ? Math.abs(x - t.x) : Math.hypot(x - t.x, .55 * (y - t.y));
       if (d < best) { aim = t; best = d; }
     }
-    const b = this.ball;
+    const b = this.ball, raw = [x, y ?? aim?.y ?? .6 + .9 * power];
+    [, y] = raw;
     if (aim) {
       aim.locked = true;
       x = aim.x + rnd.uniform(-.05, .05); y = aim.y + rnd.uniform(-.05, .05);
@@ -221,13 +224,18 @@ export class Game {
     }
   }
 
+  // The countdown has not begun: the player pressed Start and still walks back from the screen.
+  get waiting() { return this.state === 'count' && this.t === 0; }
+
   // dt: seconds since the last call. kick: a kick from the body tracker or null. hand: true while a hand is up.
-  update(dt, kick = null, hand = false) {
-    this.t += dt;
+  // placed: false while the camera does not see the player from head to feet.
+  update(dt, kick = null, hand = false, placed = true) {
+    if (this.waiting && !placed && this.waited < WAIT) this.waited += dt;
+    else this.t += dt;
     if (this.state === 'start' && hand && this.t > .8) this.go('count');
     else if (this.state === 'end' && hand && this.t > 3) this.go('count');
     else if (this.state === 'end' && this.t > 30) this.go('start');
-    else if (this.state === 'count') {
+    else if (this.state === 'count' && !this.waiting) {
       const n = 3 - Math.floor(this.t / .85);
       if (n !== this.lastTick && n > 0) { this.lastTick = n; this.sound('beep'); }
       if (this.t >= 2.55) { this.sound('go'); this.go('play'); }

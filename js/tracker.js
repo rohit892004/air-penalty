@@ -12,6 +12,8 @@ const FILES = {
 
 const DARK = 65;                                 // below this brightness (0..255) the pictures are made brighter
 const CHOICE = 'air-penalty-engine-2';           // where the browser keeps what works best here: GPU or CPU
+const TURNS = 'air-penalty-turns';               // which cameras lie on their side
+const CAMERA = 'air-penalty-camera';             // and which camera the player chose
 
 const now = () => performance.now() / 1000;
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -46,6 +48,7 @@ export class Tracker {
     this.outlineId = 0;
     this.lightCtx = Object.assign(document.createElement('canvas'), { width: 32, height: 24 }).getContext('2d', { willReadFrequently: true });
     this.lamp = document.createElement('canvas');
+    this.turn = 0;                                // quarter turns to the right that make the camera picture upright
     this.quiet = () => true;                      // the game says no while a round is running
     this.video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, autoplay: true });
     this.video.className = 'camera-feed';         // must be in the page, or some phones stop it
@@ -67,7 +70,8 @@ export class Tracker {
     this.lastPicture = now();
     this.stamps = [];
     this.lastSeen = 0;
-    this.goodT = this.handT = null;
+    this.goodT = this.handT = this.leanT = this.placeT = null;
+    this.placed = false;                          // true when head and feet have been in the picture for a moment
     this.search = false;                          // look for the body in the whole picture again
     this.searches = 0;
     this.fresh = this.busy = false;
@@ -215,23 +219,15 @@ export class Tracker {
     this.download().catch(() => {});              // carries on while the player answers the camera question
     try {
       if (!navigator.mediaDevices?.getUserMedia) return this.fail('old');
-      const ask = video => navigator.mediaDevices.getUserMedia({ audio: false, video });
-      const size = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } };
-      const which = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' };
-      try {
-        // resizeMode none: otherwise the browser may cut the picture to get this size, and with it the head or the feet
-        this.stream = await ask({ ...size, ...which, resizeMode: { exact: 'none' } });
-      } catch (e) {
-        if (e.name !== 'OverconstrainedError') throw e;
-        this.stream = await ask({ ...size, facingMode: 'user' }).catch(() => ask(true));
-      }
+      this.stream = await this.open(deviceId);
       const track = this.stream.getVideoTracks()[0];
       track.onended = () => this.stop('gone');
       this.video.srcObject = this.stream;
       await this.video.play().catch(() => {});
       this.cameraId = track.getSettings?.().deviceId ?? deviceId;
       this.cameraName = track.label;
-      this.cameras = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter(d => d.kind === 'videoinput');
+      this.turn = this.turns()[this.cameraId] ?? 0;
+      this.cameras = await this.list();
       this.running = true;
       this.lastPicture = now();
       this.listen();
@@ -244,6 +240,27 @@ export class Tracker {
     }
     return this.getReady();
   }
+
+  // Opens the wished camera, or the one that the player chose last time, or the one that faces him, or any that works.
+  async open(wish) {
+    const ask = video => navigator.mediaDevices.getUserMedia({ audio: false, video });
+    const size = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } };
+    // resizeMode none: otherwise the browser may cut the picture to get this size, and with it the head or the feet
+    const one = which => ask({ ...size, ...which, resizeMode: { exact: 'none' } }).catch(e => {
+      if (e.name !== 'OverconstrainedError') throw e;
+      return ask({ ...size, ...which });
+    });
+    const id = wish ?? store.get(CAMERA), no = e => e.name === 'NotAllowedError' || e.name === 'SecurityError';
+    if (id) try { return await one({ deviceId: { exact: id } }); } catch (e) { if (no(e)) throw e; }      // not plugged in today
+    try { return await one({ facingMode: 'user' }); } catch (e) {
+      if (no(e) || e.name === 'NotFoundError') throw e;
+      // on some big screens the first camera is built in and does not work, and the webcam comes after it
+      for (const c of await this.list()) if (c.deviceId) try { return await one({ deviceId: { exact: c.deviceId } }); } catch { /* the next one */ }
+      return ask(true);
+    }
+  }
+
+  async list() { return (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter(d => d.kind === 'videoinput'); }
 
   fail(code, detail = '') {
     const [title, help] = PROBLEMS[code];
@@ -268,10 +285,23 @@ export class Tracker {
     return false;
   }
 
-  // The next camera of this computer or phone.
-  nextCamera() {
+  // On some Android screens the picture of a plugged in webcam lies on its side or stands on its head.
+  turnPicture(by) {
+    this.turn = (this.turn + by) % 4;
+    store.set(TURNS, JSON.stringify({ ...this.turns(), [this.cameraId]: this.turn }));
+    this.detector.reset();
+    this.search = true;
+    this.leanT = this.goodT = this.handT = this.placeT = null;
+  }
+
+  turns() { try { return JSON.parse(store.get(TURNS)) ?? {}; } catch { return {}; } }
+
+  // The next camera of this computer or phone. The browser remembers it for the next visit.
+  async nextCamera() {
     const i = this.cameras.findIndex(c => c.deviceId === this.cameraId);
-    return this.start(this.cameras.length ? this.cameras[(i + 1) % this.cameras.length].deviceId : null);
+    const ok = await this.start(this.cameras.length ? this.cameras[(i + 1) % this.cameras.length].deviceId : null);
+    if (this.running && this.cameraId) store.set(CAMERA, this.cameraId);
+    return ok;
   }
 
   // ---------------------------------------------------------------- pictures
@@ -335,10 +365,10 @@ export class Tracker {
     this.view = { id: this.frames, bitmap, w, h, xy: null, vis: null, world: null };
 
     if (!body || !Number.isFinite(body.xy[NOSE][0])) {
-      this.bodySeen = this.headSeen = this.feetSeen = this.handUp = false;
+      this.bodySeen = this.headSeen = this.feetSeen = this.handUp = this.placed = false;
       this.feet = [false, false];
-      this.outline = this.handT = this.goodT = null;
-      this.detector.swing = this.detector.maybe = null;
+      this.outline = this.handT = this.goodT = this.leanT = this.placeT = null;
+      this.detector.drop();
       if (t - this.lastSeen > 1) this.detector.reset();       // really gone: the next player may stand differently
       return;
     }
@@ -349,16 +379,23 @@ export class Tracker {
     this.headSeen = c.head;
     this.feet = c.feet;
     this.feetSeen = c.feet[0] && c.feet[1];
+    // The player stands. So when his body lies on its side for a second, the camera picture does.
+    const lean = c.whole ? leaning(xy) : 0;
+    if (!lean || lean !== this.lean) this.leanT = lean ? t : null;
+    this.lean = lean;
+    if (lean && t - this.leanT > .9) return this.turnPicture(lean);
     // MediaPipe can start with a wrong body, for example when the player is far away, and then follows that one.
     // So when the feet are missing for a second, it searches the whole picture again. If that does not help, it does so less often.
     if (c.whole && this.feetSeen) { this.goodT = t; this.searches = 0; }
-    else if (t - (this.goodT ??= t) > (this.searches < 6 ? 1 : 5) && !this.detector.swing && !this.detector.maybe) {
+    else if (t - (this.goodT ??= t) > (this.searches < 6 ? 1 : 5) && !this.detector.moving) {
       this.search = true;
       this.searches++;
       this.goodT = t;
     }
-    this.handT = c.hand ? this.handT ?? t : null;
-    this.handUp = c.hand && t - this.handT > .45;
+    this.handT = c.hand && !lean ? this.handT ?? t : null;                     // in a turned picture any arm can be the highest part
+    this.handUp = this.handT !== null && t - this.handT > .45;
+    this.placeT = this.headSeen && this.feetSeen ? this.placeT ?? t : null;
+    this.placed = this.placeT !== null && t - this.placeT > .4;
     const kick = c.whole ? this.detector.update(t, xy.map(p => [p[0] * k, p[1] * k]), world, vis, 480) : null;
     if (kick) { this.kicks.push(kick); if (this.kicks.length > 4) this.kicks.shift(); }
     if (body.outline) this.keepOutline(body.outline);
@@ -374,19 +411,24 @@ export class Tracker {
     this.outlineId++;
   }
 
-  // The newest camera picture. In a dark room it is made smaller, which removes the noise of the camera, and brighter.
+  // The newest camera picture, upright. In a dark room it is made smaller, which removes the noise of the camera, and brighter.
   snapshot() {
     const v = this.video, t = now();
     if (t - this.lightT > .4) { this.lightT = t; this.measureLight(); }
     const W = v.videoWidth, H = v.videoHeight, fit = Math.min(1, 800 / Math.max(W, H));         // MediaPipe needs no big pictures
-    if (!this.dark) return fit < 1 ? createImageBitmap(v, { resizeWidth: Math.round(W * fit), resizeHeight: Math.round(H * fit) }) : createImageBitmap(v);
-    const c = this.lamp, small = fit * (this.light < 40 ? .45 : .7), w = Math.round(W * small), h = Math.round(H * small);
-    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    if (!this.dark && !this.turn) return fit < 1 ? createImageBitmap(v, { resizeWidth: Math.round(W * fit), resizeHeight: Math.round(H * fit) }) : createImageBitmap(v);
+    const c = this.lamp, small = fit * (!this.dark ? 1 : this.light < 40 ? .45 : .7), w = Math.round(W * small), h = Math.round(H * small);
+    const [cw, ch] = this.turn % 2 ? [h, w] : [w, h];
+    if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
     const g = c.getContext('2d');
     g.globalAlpha = 1;
     g.globalCompositeOperation = 'copy';
     g.imageSmoothingQuality = 'high';
-    g.drawImage(v, 0, 0, w, h);
+    g.setTransform(1, 0, 0, 1, cw / 2, ch / 2);
+    g.rotate(this.turn * Math.PI / 2);
+    g.drawImage(v, -w / 2, -h / 2, w, h);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    if (!this.dark) return createImageBitmap(c);
     g.globalCompositeOperation = 'lighter';                    // the picture on top of itself is twice as bright
     let gain = Math.min(12, 100 / Math.max(this.light, 1));
     for (; gain >= 2; gain /= 2) g.drawImage(c, 0, 0);
@@ -409,6 +451,9 @@ export class Tracker {
     return v?.xy ? (Math.max(...ANKLES.map(a => v.xy[a][1])) - v.xy[0][1]) / v.h : null;
   }
 
+  // Where the head is in the picture, 0 = at the top.
+  headAt() { const v = this.view; return v?.xy ? v.xy[NOSE][1] / v.h : 1; }
+
   // The last 30 seconds as numbers, to find out why kicks are missed. No pictures.
   report() {
     const d = this.detector, [lift, speed] = d.needs(), events = new Map(d.events.map(e => [e.t, e.text]));
@@ -417,7 +462,7 @@ export class Tracker {
     return [
       `# Air Penalty tracking report, ${new Date().toISOString().slice(0, 16)}. Only numbers, no pictures.`,
       `# ${navigator.userAgent}`,
-      `# camera ${this.cameraName ?? ''}, ${v ? `${v.w}x${v.h}` : ''}, ${this.fps.toFixed(1)} pictures/s, MediaPipe ${this.delegate} ${this.ms.toFixed(0)} ms, delay ${this.delay.toFixed(0)} ms, light ${this.light.toFixed(0)}${this.dark ? ' (made brighter)' : ''}`,
+      `# camera ${this.cameraName ?? ''}, ${v ? `${v.w}x${v.h}` : ''}, ${this.fps.toFixed(1)} pictures/s, MediaPipe ${this.delegate} ${this.ms.toFixed(0)} ms, delay ${this.delay.toFixed(0)} ms, light ${this.light.toFixed(0)}${this.dark ? ' (made brighter)' : ''}, turned ${this.turn * 90} degrees`,
       `# sensitivity ${d.sensitivity.toFixed(1)}, a kick needs lift ${lift.toFixed(2)}, speed ${speed.toFixed(2)}, knee ${RULES.KNEE_FRONT}, shin below ${RULES.SHIN_BACK}`,
       'time,state,right_lift,right_knee,right_shin,right_speed,left_lift,left_knee,left_shin,left_speed,right_foot_sure,left_foot_sure,torso_px,tilt,event',
       ...d.log.map(r => [(r[0] - d.log[0][0]).toFixed(3), r[1], ...r.slice(2).map(n => n.toFixed(3)), (events.get(r[0]) ?? '').replaceAll(',', '')].join(',')),
@@ -426,6 +471,18 @@ export class Tracker {
 }
 
 const median = list => [...list].sort((a, b) => a - b)[list.length >> 1];
+
+// Quarter turns to the right that would make this body upright. xy is mirrored, so left and right change places.
+// The upper body and the legs must agree, because a player who bends down to his shoes is no turned picture.
+function leaning(xy) {
+  const mid = (p, i) => (xy[p[0]][i] + xy[p[1]][i]) / 2;
+  const turns = (top, end) => {
+    const right = mid(top, 0) - mid(end, 0), down = mid(end, 1) - mid(top, 1);
+    return Math.abs(right) > 1.4 * Math.abs(down) ? (right > 0 ? 1 : 3) : down < -1.4 * Math.abs(right) ? 2 : 0;
+  };
+  const upper = turns(SHOULDERS, HIPS);
+  return upper === turns(HIPS, ANKLES) ? upper : 0;
+}
 
 // How different two bodies are, 0 = the same. Place and size do not count: they may be two people who stand side by side.
 function apart(a, b) {

@@ -69,15 +69,16 @@ function showCamera() {
 }
 
 // Where the player should stand, or that he is ready.
-let far = false;
+let far = false, high = false;
 function place() {
   if (tracker.silent() > 3) return 'The camera sends no picture. Close other apps that use it';
   if (!tracker.view) return 'Starting body tracking';
   if (!tracker.bodySeen) return tracker.light < 4 ? 'The picture is black. Is the camera covered?' : tracker.light < 12 ? 'It is too dark here. Turn on a light' : 'Step in front of the camera';
   if (!tracker.headSeen) return 'Tilt the camera up. I can\'t see your head';
-  if (!tracker.feetSeen) return 'Step back. I can\'t see your feet';
+  if (!tracker.feetSeen) return 'I can\'t see your feet. Step back or tilt the camera down';
   far = tracker.distance() < (far ? .42 : .36);
-  return far ? 'Come a little closer' : 'Raise one hand to start';
+  high = tracker.headAt() < (high ? .22 : .18);      // no room over the head: a hand up there would be out of the picture
+  return far ? 'Come a little closer' : `Raise one hand${high ? ' next to your head' : ''} to start`;
 }
 
 function showSettings() {
@@ -185,6 +186,7 @@ click('menu', () => game.go('start'));
 click('stop', () => game.stop());
 click('other', () => tracker.nextCamera());
 click('t-other', () => tracker.nextCamera());
+click('t-turn', () => tracker.turnPicture(1));
 click('off', () => tracker.stop());
 click('keeper', () => set('keeper'));
 click('level', () => set('level'));
@@ -234,6 +236,7 @@ function showHud(now) {
   $('meter').firstChild.style.transform = `scaleX(${Math.min(1, game.shown / PRIZES.at(-1)[0])})`;
 
   let text = '', row = false, tip;
+  if (game.waiting) text = place().replace(/^Raise.*/, 'Good. Stay there!');
   if (game.state === 'play' && game.t > .8) {
     if (live()) {
       if (!tracker.bodySeen) text = tracker.light < 12 ? 'It is too dark. Turn on a light.' : 'I can\'t see you. Step into the camera view.';
@@ -256,6 +259,21 @@ function showHud(now) {
   }
 }
 
+// A slow computer, like the one inside many big touch screens, draws a smaller picture of the stadium.
+// So more of its time is left for body tracking. Never during a round, because the change takes a moment.
+const pace = { t: 0, n: 0, fps: 0 };
+function lighter(seconds) {
+  if (seconds > .5 || !live() || game.state !== 'start') { pace.t = pace.n = 0; return; }
+  pace.t += seconds;
+  if (++pace.n < 40 || pace.t < 3) return;
+  const fps = pace.n / pace.t, helped = !pace.fps || fps > pace.fps * 1.1;
+  pace.t = pace.n = 0;
+  if (fps > 42 || scene.sharp <= 1e6 || !helped) return;
+  pace.fps = fps;
+  scene.sharp = Math.max(1e6, scene.sharp * .6);
+  scene.resize();
+}
+
 // ------------------------------------------------------------------ the loop
 let last = performance.now(), lastPlace = '', lastView = 0;
 function frame(now) {
@@ -268,8 +286,9 @@ function frame(now) {
     debug.drawTest();
     return;
   }
+  lighter(real);
   const on = live();
-  game.update(dt, on ? tracker.popKick() : null, on && tracker.handUp);
+  game.update(dt, on ? tracker.popKick() : null, on && tracker.handUp, !on || tracker.placed);
   if (calm.matches) game.excite = 0;
   scene.draw(game, dt, { outline: on && game.state !== 'start' ? tracker.outline : null, mirror: on, debug: debugMode === 2 });
   if (game.state === 'start') {
