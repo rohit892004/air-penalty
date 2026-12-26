@@ -7,7 +7,7 @@
 import { GOAL_Z, CX, CY, F, clamp, mix, rnd } from './pitch.js';
 
 // level: reaction time (s), how much it varies, hand speed (m/s), chance to dive the wrong way
-export const SKILL = { easy: [.26, .05, 3.5, .20], normal: [.19, .04, 4.3, .11], hard: [.13, .03, 5.2, .05] };
+export const SKILL = { easy: [.34, .05, 2.5, .28], normal: [.28, .05, 2.8, .18], hard: [.22, .04, 3.6, .09] };
 export const PATROL = 0.85;                        // metres he walks to each side
 export const FALL = .24, DOWN = .07, UP = .37;     // seconds to hit the grass, lie there, and stand up again
 const QUICK = .6;                                  // with music the kicks come faster, so he stands up in this part of the time
@@ -121,8 +121,8 @@ export class Keeper {
     let b = Math.sin(this.clock * 5.4);
     if (this.beat !== null) {                // on every beat he bends his knees
       const f = this.beat - Math.floor(this.beat);
-      b = -Math.cos(2 * Math.PI * f) * 1.5;
-      crouch = Math.max(crouch, .55 * Math.exp(-5 * f));
+      b = -Math.cos(2 * Math.PI * f);
+      crouch = Math.max(crouch, .22 * Math.exp(-5 * f));
     }
     return [x, .80 + .013 * b - .10 * crouch, .07 * this.v,
       x - .52 + .05 * crouch, .99 + .02 * b - .12 * crouch, x + .52 - .05 * crouch, .99 - .02 * b - .12 * crouch,

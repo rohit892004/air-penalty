@@ -51,7 +51,6 @@ export class Tracker {
     this.lamp = document.createElement('canvas');
     this.turn = 0;                                // quarter turns to the right that make the camera picture upright
     this.quiet = () => true;                      // the game says no while a round is running
-    this.expects = () => false;                   // with music the game says yes when a kick should come about now
     this.video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, autoplay: true });
     this.video.className = 'camera-feed';         // must be in the page, or some phones stop it
     this.video.setAttribute('aria-hidden', 'true');
@@ -411,7 +410,6 @@ export class Tracker {
     this.handUp = this.handT !== null && t - this.handT > .45;
     this.placeT = this.headSeen && this.feetSeen ? this.placeT ?? t : null;
     this.placed = this.placeT !== null && t - this.placeT > .4;
-    this.detector.expect = this.expects(t);
     const kick = c.whole ? this.detector.update(t, xy.map(p => [p[0] * k, p[1] * k]), world, vis, 480) : null;
     if (kick) { this.kicks.push(kick); if (this.kicks.length > 4) this.kicks.shift(); }
     if (body.outline) this.keepOutline(body.outline);

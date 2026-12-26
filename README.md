@@ -1,6 +1,6 @@
 # Air Penalty
 
-Kick the air and score on the screen. The camera sees your leg, the ball flies at the goal, and a goalkeeper tries to save it. With music you kick on the beat, like in a rhythm game.
+Kick the air and score on the screen. The camera sees your leg, the ball flies at the goal, and a goalkeeper tries to save it. The harder you kick, the faster the ball. With music you kick on the beat, like in a rhythm game.
 
 **Play it: https://air-penalty.vercel.app**
 
@@ -24,6 +24,19 @@ No camera? Press **Play with mouse** (or touch) and click the targets.
 | C | camera on, or next camera |
 | M, F, Esc | sound, full screen, back |
 
+## The kick
+
+| Your foot | The ball |
+| --- | --- |
+| slower than 2.5 m/s, or it does not go forward | nothing happens. That was only a light movement of the leg |
+| 4 m/s | about 75 km/h |
+| 6 m/s | about 100 km/h |
+| 7.5 m/s and faster | about 120 km/h |
+
+- The ball goes where you kick: to the left, to the right or straight ahead.
+- A soft shot gives the goalkeeper more time. A hard one next to the post is difficult for him.
+- It flies like a real ball: it drops, it bends a little, it comes back from the post, and the net catches it.
+
 ## Music and beat
 
 | Your kick | Points | |
@@ -32,6 +45,7 @@ No camera? Press **Play with mouse** (or touch) and click the targets.
 | GREAT | 7 | up to 0.20 seconds |
 | EARLY or LATE | 4 | up to 0.5 seconds. Off the beat the goalkeeper can save it |
 
+- Kick to the side of the target. A ball to the other side misses it.
 - Hits in a row raise the multiplier: x2 after 3, x3 after 4 more, x4 after 5 more. A miss takes one step away. Gold stars count double.
 - The better you play, the more of the song you hear. After a miss it sounds like under water for a moment.
 - Every camera is a little late. The game measures how much while you play, and takes it off.
@@ -46,7 +60,7 @@ Press **Test body tracking**. It shows your body points, the picture speed, the 
 
 - Head and feet must both be in the picture. Step back or tilt the camera.
 - The game makes a dark picture brighter by itself, but a lamp in front of you is still better.
-- Small kicks count too, when the other foot stands still and the foot comes back to its place.
+- The kick must be quick. Lifting a leg slowly or moving it a little does not count. **Kick harder!** on the screen means that the last tries were too soft. If a good kick still does not count, press **+**.
 - **Save report** writes the last 30 seconds as numbers to a file, without any picture. It helps to find the reason.
 
 ## On a big touch panel with a webcam
@@ -77,7 +91,9 @@ Then open the address it prints.
 | When to kick in a song, points, how exact PERFECT is | top of `js/beat.js` |
 | Songs: add one, or change the order | `SONGS` in `js/music.js` |
 | Goalkeeper speed for each level | `SKILL` in `js/keeper.js` |
-| How high and fast a foot must move to count as a kick | `RULES` in `js/kicks.js`, and `ABOVE` for a camera that looks down |
+| How fast a foot must be to count as a kick, and how far it must go forward | `LEAST` and `PAST` in `js/kicks.js`: bigger numbers need harder kicks |
+| How high it must be, and the rules for a camera that looks down | `RULES` and `ABOVE` in `js/kicks.js` |
+| Speed of soft and hard shots | `SOFT` and `HARD` at the top of `js/ball.js` |
 | Colours and text size | top of `style.css` |
 
 `?seconds=30` in the address makes a round shorter, and without music `?seconds=90` makes it longer. Body tracking runs on the processor when it is fast enough, so the graphics card has time to draw the game. `?engine=gpu` or `?engine=cpu` decides it by hand.
@@ -91,7 +107,8 @@ Push to the `main` branch. Vercel puts the new version online by itself.
 | File | What it does |
 | --- | --- |
 | `js/main.js` | page, buttons, keys and the game loop |
-| `js/game.js` | the rules: targets, balls, points, clock |
+| `js/game.js` | the rules: targets, shots, points, clock |
+| `js/ball.js` | how the ball flies, rolls and bounces |
 | `js/beat.js` | the rules with music: when targets come, PERFECT, multiplier |
 | `js/music.js` | the songs, and a clock that knows which beat you hear |
 | `js/keeper.js` | the goalkeeper: how he thinks, moves and looks |

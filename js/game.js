@@ -2,7 +2,8 @@
 // There is no drawing and no page code in here, so the rules are easy to read and to test.
 // With music the targets come on the beat: those rules are in beat.js.
 
-import { BALL_R, GOAL_H, GOAL_W, GOAL_Z, SPOT_Z, clamp, rnd } from './pitch.js';
+import { BALL_R, GOAL_H, GOAL_W, clamp, rnd } from './pitch.js';
+import { BOARD_Z, Ball, ROLLS, flightTime, partOfWay, speedOf } from './ball.js';
 import { HX, KEEPER_Z, Keeper, TOUCH } from './keeper.js';
 import { Beat, REACH } from './beat.js';
 
@@ -11,17 +12,16 @@ export const ROUND_SECONDS = 60;                                      // without
 export const PRIZES = [[300, 'Small prize'], [500, 'Big prize']];     // points needed, prize name
 export const TARGET_LIFE = [3.4, 4.8];                                // seconds a target stays (min, max)
 export const BONUS_CHANCE = 0.12;                                     // how often a gold star appears
-export const ASSIST = { easy: 2.4, normal: 1.3, hard: 0.7 };          // metres the ball may bend to a target
+export const ASSIST = { easy: 2.4, normal: 1.3, hard: 0.7 };          // metres next to a target that still hit it
+export const WIDTH = 3.5;                                             // metres to the side for the most sideways kick. The post is at 3.7
 // ====================================================================================
 
 const WAIT = 8;                          // the countdown waits so many seconds for a player who still walks back
 const REST = .3;                         // seconds between two balls, for fast fingers on a mouse
+const LATE = .08;                        // the camera sees a kick a little late. So many seconds of that the ball can catch up on its way
 const SONG_WAIT = 15;                    // and so many for the song. After that the round starts without music
 export const LEVELS = Object.keys(ASSIST);
-const G = 9.8;
-const FLAT = 1.12;                       // how the ball slows down on its way
-const SLOW = .54, FASTER = .20;          // flight time in seconds: softest kick, and how much power takes off
-export const AT_KEEPER = 1 - ((GOAL_Z - KEEPER_Z) / (GOAL_Z - SPOT_Z)) ** (1 / FLAT);     // part of the flight when it passes him
+export const AT_KEEPER = partOfWay(KEEPER_Z);     // part of the flight when the ball passes him
 
 // Pictures in icons.webp: 5 poses in 4 colours, then star, thumb up and sad face.
 export const POSES = 5, COLOURS = 4, STAR = 20, THUMB = 21, SAD = 22;
@@ -46,21 +46,6 @@ class Target {
   }
 }
 
-// ready -> fly (a planned curve to the goal) -> loose (real physics) or held by the keeper -> gone
-class Ball {
-  constructor(t = 1) {
-    this.state = 'ready';
-    this.t = t;
-    this.s = 0;                          // how far on its way to the goal, 0..1
-    this.trail = [];
-    this.spin = 0;
-    this.p = [0, BALL_R, SPOT_Z];
-    this.inside = true;                  // inside the goal (only matters past the line)
-    this.passed = false;                 // already past the goalkeeper
-    this.time = 0;
-  }
-}
-
 export class Game {
   // sound(name, options) plays a sound, changed(state) tells the page about a new state. music: see music.js, or null.
   // seconds: length of a round, if it is not the usual one. lags: how much later than the kick the camera saw it, for the last kicks with music.
@@ -81,12 +66,13 @@ export class Game {
 
   resetRound() {
     this.score = 0; this.shown = 0; this.left = this.seconds;
-    this.kicks = this.hits = this.saved = this.streak = this.bestStreak = 0;
+    this.kicks = this.hits = this.saved = this.streak = this.bestStreak = this.fastest = 0;
     this.savesRow = 0; this.lastShot = null;
     this.keeper.reset();
     this.targets = []; this.pops = []; this.sparks = []; this.nextSpawn = .2;
     this.ball = new Ball();              // the one on the penalty spot
     this.balls = [];                     // all others
+    this.strike = null;                  // the last kick, for the grass and the shaking picture: {power, t}
     this.beat = null;                    // the rules of a round with music
     this.netHit = null; this.excite = 0; this.newBest = false;
     this.lastTick = 99; this.sinceKick = 9;
@@ -150,60 +136,73 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ a kick
-  // The ball flies at once. For a moment more the body tracker finds out better where the player kicked to: then the
-  // numbers in kick change, and the ball bends there. See kicks.js.
+  // The ball leaves at once. For a moment more the body tracker finds out better how hard and where to the player kicked:
+  // then the numbers in kick change, and so does the shot. See kicks.js.
   // kick: from the body tracker, or {at, spot: [x, y] in metres on the goal line, power, sure: true} for a click.
-  shoot(kick, reach = this.assist) {
+  // now: seconds on the clock of the page. The boot hit the ball at kick.at, a moment ago.
+  shoot(kick, reach = this.assist, now = kick.at) {
     if (this.state !== 'play' || this.sinceKick < REST) return null;
     this.sinceKick = 0;
     this.kicks++;
-    const b = this.ball, meant = this.beat?.meant(kick) ?? null;
-    this.ball = new Ball(-.1);                                 // the next one is there at once
-    Object.assign(b, { state: 'fly', t: 0, s: 0, kick, reach, meant, aim: null, told: false, trail: [],
-      time: SLOW - FASTER * kick.power, bend: rnd.choice([-1, 1]) * rnd.uniform(.15, .75), arc: rnd.uniform(.15, .55),
-      wobble: [rnd.uniform(-.05, .05), rnd.uniform(-.05, .05)] });
-    if (this.beat) { b.from = this.beat.t; b.land = this.beat.arrive(meant); b.time = b.land - b.from; }
+    const leg = kick.leg ?? (rnd.next() < .5 ? 0 : 1), b = this.ball, meant = this.beat?.meant(kick) ?? null;
+    this.ball = new Ball(leg ? 1 : -1);                        // the next one comes at once, from the other side
+    b.kick((leg ? 1 : -1) * rnd.uniform(1, 6));                // with the inside of the foot the ball bends to the other side
+    const late = clamp(now - kick.at, 0, LATE);
+    Object.assign(b, { by: kick, reach, meant, aim: null, told: false, pull: rnd.uniform(.12, .3), late: this.beat ? 0 : late });
+    if (this.beat) b.from = this.beat.t - late;
     this.aim(b);
-    b.goal = [...b.want];
     this.balls.push(b);
-    if (this.beat) this.sound('whoosh', { gain: .55 }); else this.sound('kick');
-    this.lastShot = { raw: b.raw, goal: b.want, age: 0 };
+    this.strike = { power: kick.power, t: 0 };
+    this.sound('kick', { gain: .5 + .5 * kick.power, rate: rnd.uniform(.94, 1.04) * (1.08 - .14 * kick.power) });
+    this.lastShot = { raw: b.raw, goal: b.goal, age: 0 };
     return b;
   }
 
-  // Where on the goal a tracked kick points to, in metres.
-  // The height is null when the camera hangs too high to see it, and both are null when nobody can tell yet.
+  // Where on the goal a tracked kick points to, in metres. The height is null when the camera hangs too high to see it.
   static aimMetres(kick) {
-    if (kick.spot) return kick.spot;
-    return kick.aimX === null ? [null, null] : [kick.aimX * 3.2, kick.aimY === null ? null : .35 + 1.7 * kick.aimY];
+    return kick.spot ?? [kick.aimX * WIDTH, kick.aimY === null ? null : .35 + 1.7 * kick.aimY];
   }
 
-  // Finds the target of a flying ball. The ball bends to a target if one is close enough.
+  // With music a ball that goes to the wrong side does not hit the target there, when that one waits for a later beat.
+  due(b, t) { return !this.beat || !!b.by.spot || b.meant === t || this.beat.grade(b.by, t).name !== 'early'; }
+
+  // Where does a flying ball go, and how fast? If there is a target near that point, the ball hits it.
   aim(b) {
-    const [x, y] = Game.aimMetres(b.kick), old = b.aim;
+    const kick = b.by, [x, y] = Game.aimMetres(kick), old = b.aim;
     let aim = null, best = b.reach;
     if (old) old.locked = false;
-    if (x === null) aim = b.meant;
-    else if (b.meant?.state === 'live' && !b.kick.spot && Math.abs(x - b.meant.x) < REACH[this.level]) aim = b.meant;
+    b.speed = speedOf(kick.power);
+    b.time = flightTime(b.speed);
+    if (this.beat) b.time = Math.max(.1, b.from + this.beat.fit(b.from, b.time) - this.beat.t) / Math.max(.05, 1 - b.s);
+    b.raw = [x, y ?? .5 + 1.0 * kick.power];
+    if (b.meant?.state === 'live' && !kick.spot && Math.abs(x - b.meant.x) < REACH[this.level]) aim = b.meant;
     else for (const t of this.targets) {
-      if (t.state !== 'live' || t.left <= 0 || t.locked) continue;
+      if (t.state !== 'live' || t.left <= 0 || t.locked || !this.due(b, t)) continue;
       const d = y === null ? Math.abs(x - t.x) : Math.hypot(x - t.x, .55 * (y - t.y));
       if (d < best) { aim = t; best = d; }
     }
-    if (aim?.state !== 'live') aim = null;
+    if (b.speed < ROLLS) aim = null;                           // too weak, it stays on the grass
     b.aim = aim;
-    b.raw = [x ?? aim?.x ?? 0, y ?? aim?.y ?? .6 + .9 * b.kick.power];
-    if (aim) aim.locked = true;
-    b.want = aim ? [aim.x + b.wobble[0], aim.y + b.wobble[1]] : b.raw;
+    if (!aim) { b.goal = b.raw; return; }
+    aim.locked = true;
+    const far = Math.hypot(b.raw[0] - aim.x, b.raw[1] - aim.y), k = Math.min(b.pull, .7 * aim.r / Math.max(far, .01));      // it hits the side of the target he aimed at
+    b.goal = [aim.x + (b.raw[0] - aim.x) * k, aim.y + (b.raw[1] - aim.y) * k];
   }
 
-  // Place of a flying ball. s = 0 at the spot, 1 on the goal line.
-  ballPath(b, s) {
-    const [x, y] = b.goal;
-    return [x * s + b.bend * Math.sin(Math.PI * s) * .6,
-      BALL_R + (y - BALL_R) * s + b.arc * 4 * s * (1 - s),
-      SPOT_Z + (GOAL_Z - SPOT_Z) * (1 - (1 - s) ** FLAT)];
+  // Now the kick is clear. The goalkeeper sees it, and a weak ball falls on the grass and rolls.
+  settle(b) {
+    b.fixed = true;
+    this.fastest = Math.max(this.fastest, b.speed);
+    if (this.strike && this.strike.t < .2) this.strike.power = b.by.power;
+    if (b.speed >= ROLLS) return;
+    const v = b.speed;
+    b.rolls = true;
+    b.loose([(b.raw[0] - b.p[0]) * v / 14, Math.min(1, b.v[1]), v], false, 6);
+    const after = b.arrives(KEEPER_Z);
+    if (this.keeperOn && after !== null) this.keeper.shot(b.p[0] + b.v[0] * after * .8, BALL_R, after, { quick: !!this.beat });
   }
+
+  kmh(b) { return `${Math.round(b.speed * 3.6)} km/h`; }
 
   // The goalkeeper touched the ball: he holds it or knocks it away.
   save(b, part, gap) {
@@ -213,63 +212,61 @@ export class Game {
       b.aim.locked = false;
       if (this.beat && b.aim.state === 'live') { b.aim.state = 'lost'; b.aim.stateT = 0; this.beat.miss(); }       // its beat is over
     }
-    b.t = 0;
-    const [x, y] = b.p;
-    if (part === 'gloves' && gap < .05 && rnd.next() < .7) {
-      b.state = 'held';
+    const [x, y] = b.p, hard = b.speed > 25;
+    if (part === 'gloves' && gap < .05 && rnd.next() < (hard ? .45 : .85)) {
+      b.state = 'held'; b.t = 0; b.life = .9;
     } else {
-      b.state = 'loose'; b.inside = false;
-      const out = x > kp.pose[HX] ? 1 : -1;
-      b.v = [out * rnd.uniform(1.4, 3.2), y < 1.2 ? rnd.uniform(1.4, 2.8) : rnd.uniform(.2, 1.2), -rnd.uniform(3.5, 5.5)];
+      const out = x > kp.pose[HX] ? 1 : -1, back = b.speed * rnd.uniform(.14, .24);
+      b.loose([out * rnd.uniform(1.4, 3.6), y < 1.2 ? rnd.uniform(1.2, 2.6) : rnd.uniform(.4, 2.6), -back], false, 1.5);
     }
     const top = Math.max(y, kp.joints().head[1]);            // the label starts above his head
-    this.pops.push({ x: clamp(x, -3, 3), y: Math.min(2.35, top + .42), text: 'SAVED!', t: 0, kind: 'save' });
-    this.sound('save'); this.sound('ooh', { gain: this.beat ? .6 : 1 });
+    this.pops.push({ x: clamp(x, -3, 3), y: Math.min(2.35, top + .42), text: 'SAVED!', speed: this.kmh(b), t: 0, kind: 'save' });
+    this.sound('save'); this.sound('ooh');
     this.excite = Math.max(this.excite, .25);
   }
 
   // The ball reached the goal line.
   land(b) {
-    const [x, y] = b.goal, hw = GOAL_W / 2;
-    b.state = 'loose'; b.t = 0;
-    const vx = b.trail.length > 3 ? (x - b.trail.at(-3)[0]) * 8 : 0;
-    b.v = [clamp(vx * .25, -3, 3), .5, 9];
+    const [x, y] = b.p, [vx, vy] = b.v, hw = GOAL_W / 2, on = Math.min(1, b.speed / 30);
     let hit = b.aim?.state === 'live' ? b.aim : null;
-    if (!hit) for (const t of this.targets) if (t.state === 'live' && !t.locked && Math.hypot(x - t.x, y - t.y) < t.r + .10) hit = t;
-    if (hit) {
-      if (this.beat && !b.sung) { b.aim = hit; b.land = this.beat.t; this.beat.sing(b); }
-      const pts = this.beat ? this.beat.hit(hit, b) : hit.points();
-      this.hits++; this.savesRow = 0; this.streak++;
-      this.bestStreak = Math.max(this.bestStreak, this.streak);
-      this.score += pts;
-      hit.state = 'hit'; hit.stateT = 0;
-      this.sparks.push({ x: hit.x, y: hit.y, colour: hit.colour, strong: this.pops.at(-1)?.kind === 'perfect' });
-      if (!this.beat) {
-        this.pops.push({ x: hit.x, y: hit.y + .15, text: `+${pts}`, t: 0, kind: hit.bonus ? 'gold' : 'red' });
-        this.sound(hit.bonus ? 'star' : 'hit');
-        if (this.streak % 5 === 0) this.sound('cheer');
-      }
-      this.excite = Math.max(this.excite, .55 + .1 * Math.min(this.streak, 4));
-    } else {
-      this.streak = 0;
-    }
+    if (!hit) for (const t of this.targets) if (t.state === 'live' && !t.locked && this.due(b, t) && Math.hypot(x - t.x, y - t.y) < t.r + .10) hit = t;
     const onPost = (Math.abs(Math.abs(x) - hw) < .16 && y < GOAL_H + .2) || (Math.abs(y - GOAL_H - .05) < .14 && Math.abs(x) < hw);
-    if (onPost && !hit) {
-      this.sound('post');
-      b.v = [x < 0 ? 2.4 : -2.4, 1.5, -6.5];
-      b.inside = false;
+    if (onPost && !hit) {                                      // it comes back from the post or the bar
+      const side = Math.abs(Math.abs(x) - hw) < .16;
+      b.loose([side ? -Math.sign(x) * b.speed * .16 : vx * .4, side ? vy * .5 : 1.5, -b.speed * .3], false, 1.6);
+      this.sound('post'); this.sound('ooh', { gain: .8 });
     } else {
-      b.inside = Math.abs(x) < hw && y < GOAL_H;
-      if (b.inside) { if (!this.beat || !hit) this.sound('net'); this.netHit = [x, y, 0]; }
+      b.loose([vx * .45, vy * .45, 6 + b.speed * .4], Math.abs(x) < hw && y < GOAL_H);
+      if (!b.inside && !hit && Math.abs(x) < hw + 1.2 && y < GOAL_H + 1) this.sound('ooh', { gain: .6 });      // just wide
     }
+    if (hit) this.score += this.score1(hit, b);
+    else {
+      this.streak = 0;
+      if (b.meant && this.beat.grade(b.by, b.meant).name !== 'early') this.beat.wide++;
+    }
+    if (b.inside) this.sound('cheer', { gain: hit ? .5 + .1 * Math.min(4, this.streak) + .25 * on : .3 });
+  }
+
+  // The ball hit a target. Returns the points.
+  score1(hit, b) {
+    if (this.beat && !b.sung) { b.aim = hit; b.land = this.beat.t; this.beat.sing(b); }
+    const pts = this.beat ? this.beat.hit(hit, b) : hit.points();
+    this.hits++; this.savesRow = 0; this.streak++;
+    this.bestStreak = Math.max(this.bestStreak, this.streak);
+    hit.state = 'hit'; hit.stateT = 0;
+    this.sparks.push({ x: hit.x, y: hit.y, colour: hit.colour, strong: this.pops.at(-1)?.kind === 'perfect' });
+    if (this.beat) this.pops.at(-1).speed = this.kmh(b);
+    else {
+      this.pops.push({ x: hit.x, y: hit.y + .62, text: `+${pts}`, speed: this.kmh(b), t: 0, kind: hit.bonus ? 'gold' : 'red' });
+      this.sound(hit.bonus ? 'star' : 'hit', { gain: hit.bonus ? 1 : .6 });
+    }
+    this.excite = Math.max(this.excite, .55 + .1 * Math.min(this.streak, 4));
+    return pts;
   }
 
   // ------------------------------------------------------------------ the clock
   // The countdown has not begun: the player pressed Start and still walks back from the screen, or the song still loads.
   get waiting() { return this.state === 'count' && this.t === 0; }
-
-  // Should a kick come about now? The body tracker asks this for every picture.
-  expects(t) { return !!this.beat?.expects(t); }
 
   // dt: seconds since the last call. kick: a kick from the body tracker or null. hand: true while a hand is up.
   // placed: false while the camera does not see the player from head to feet. now: seconds on the clock of the page.
@@ -300,7 +297,7 @@ export class Game {
         this.left = this.beat.left;
       } else this.left -= dt;
       this.sinceKick += dt;
-      if (kick) this.shoot(kick);
+      if (kick) this.shoot(kick, this.assist, now);
       if (!this.beat) this.free(dt);
       if (this.left <= (this.beat ? -.3 : 0) && !this.balls.some(b => b.state === 'fly')) { this.left = 0; this.go('end'); }
     } else if (this.beat && this.state === 'end') this.beat.update(now);         // the lights go on until the song ends
@@ -316,15 +313,17 @@ export class Game {
       } else if (t.stateT > (t.state === 'hit' ? 1.0 : .85)) t.state = 'gone';
     }
     this.targets = this.targets.filter(t => t.state !== 'gone');
+    if (this.strike) this.strike.t += dt;
     for (const p of this.pops) p.t += dt;
     this.pops = this.pops.filter(p => p.t < 1.25);
     if (this.lastShot) this.lastShot.age += dt;
     // he moves first, so his gloves are in place when the ball comes
     if (this.keeperOn) this.keeper.update(dt, (this.balls.at(-1) ?? this.ball).p.slice(0, 2), this.state === 'play', this.beat && this.state !== 'end' ? this.beat.beat : null);
-    this.ball.t = Math.min(9, this.ball.t + dt);
+    this.ball.t += dt;
+    this.ball.feed(dt);
     for (const b of this.balls) this.moveBall(b, dt);
     this.balls = this.balls.filter(b => b.state !== 'gone');
-    if (this.netHit && (this.netHit[2] += dt) > .7) this.netHit = null;
+    if (this.netHit && (this.netHit[2] += dt) > .9) this.netHit = null;
     this.excite = Math.max(0, this.excite - dt * .75);
     this.shown = Math.min(this.score, this.shown + dt * Math.max(36, (this.score - this.shown) * 5));
   }
@@ -344,64 +343,65 @@ export class Game {
   // ------------------------------------------------------------------ the balls
   moveBall(b, dt) {
     b.t += dt;
-    if (b.state === 'fly') this.fly(b, dt);
-    else if (b.state === 'loose') {
-      const v = b.v;
-      v[1] -= G * dt;
-      for (let i = 0; i < 3; i++) b.p[i] += v[i] * dt;
-      if (b.inside) {
-        const back = GOAL_Z + .85 + 1.0 * (1 - Math.min(1, Math.max(0, b.p[1]) / 2.3));
-        if (b.p[2] > back) { b.p[2] = back; v[2] = -.5; v[0] *= .3; }              // the net catches it
-        b.p[0] = clamp(b.p[0], -3.4, 3.4);
-      }
-      if (b.p[1] < BALL_R) {
-        b.p[1] = BALL_R;
-        v[1] = v[1] < -.8 ? -v[1] * .52 : 0;
-        v[0] *= .8; v[2] *= .8;
-      }
-      b.spin += dt * (3 + 2 * Math.abs(v[2]));
-    } else if (b.state === 'held') {
+    if (b.state === 'fly') return this.fly(b, dt);
+    if (b.state === 'held') {
       const [x, y] = this.keeper.palms(), f = Math.min(1, b.t / .12);
       b.p = [b.p[0] + (x - b.p[0]) * f, b.p[1] + (Math.max(BALL_R * .8, y) - b.p[1]) * f, KEEPER_Z - .04];
+    } else {
+      const z = b.p[2], hit = b.roll(dt);
+      if (hit === 'net') { this.netHit = [b.p[0], b.p[1], 0, clamp(b.speed / 24, .35, 1.3)]; if (!this.beat || !b.sung) this.sound('net', { gain: .7 + .6 * Math.min(1, b.speed / 28) }); }
+      else if (hit === 'board') this.sound('post', { gain: .35, rate: .6 });
+      if (b.rolls && !b.passed) this.weak(b, z);
+      if (b.p[2] > BOARD_Z + .5) b.life = Math.min(b.life, b.t + .35);         // it is gone, over the board
     }
-    if (b.state !== 'fly' && b.t > .62) { b.state = 'gone'; return; }
-    const clock = b.state === 'fly' ? b.t : b.t + b.time;
-    b.trail = b.trail.filter(q => clock - q[3] < .34);
+    b.trail = [];
+    if (b.t > b.life) b.state = 'gone';
+  }
+
+  // A weak ball rolls over the grass.
+  weak(b, z) {
+    if (this.keeperOn && z < KEEPER_Z && b.p[2] >= KEEPER_Z) {
+      const [part, gap] = this.keeper.touches(b.p[0], b.p[1]);
+      if (gap < TOUCH + .12) { b.passed = true; b.p[2] = KEEPER_Z; return this.save(b, part || 'gloves', 0); }
+    }
+    if (b.p[2] > KEEPER_Z + .4) {                              // slowly over the line
+      b.passed = true;
+      b.inside = Math.abs(b.p[0]) < GOAL_W / 2;
+      b.life = b.t + 1.6;
+    } else if (Math.hypot(b.v[0], b.v[2]) < .15) {             // it lies on the grass
+      b.passed = true;
+      b.life = b.t + .7;
+      this.pops.push({ x: b.p[0], y: b.p[1] + .7, z: b.p[2], text: this.kmh(b), t: 0, kind: 'weak' });
+    }
+    if (b.passed) this.streak = 0;
   }
 
   fly(b, dt) {
-    const kick = b.kick, beat = this.beat;
-    if (!b.fixed) {                                            // its direction can still get better
+    const kick = b.by, beat = this.beat, more = Math.min(b.late, dt * .6);       // it is a little faster until it has caught up
+    b.late -= more; b.t += more; dt += more;
+    if (!b.fixed) {                                            // strength and direction can still get better
       this.aim(b);
-      b.fixed = kick.sure || b.s > .8;
-      b.time = beat ? b.time : SLOW - FASTER * kick.power;
-      this.lastShot = { raw: b.raw, goal: b.want, age: 0 };
+      this.lastShot = { raw: b.raw, goal: b.goal, age: 0 };
+      if (kick.sure || b.t > .14) this.settle(b);
+      if (b.state !== 'fly') return;
     }
-    b.goal = b.goal.map((v, i) => v + (b.want[i] - v) * (1 - Math.exp(-20 * dt)));
-    b.s = Math.min(1, beat ? (beat.t - b.from) / b.time : b.s + dt / b.time);
-    b.spin += dt * 26;
     // He sees the kick when its direction is clear. That costs no time: he reacts to the moment when the ball left.
-    const toHim = (AT_KEEPER - b.s) * b.time;
-    if (this.keeperOn && !b.told && (kick.sure || (kick.aimX !== null && b.t > .1) || toHim < .26)) {
+    const [x, y, way] = b.passes(KEEPER_Z, b.goal, b.time), after = Math.max(0, way - b.late);
+    if (this.keeperOn && !b.told && (b.fixed || after < .26)) {
       b.told = true;
       b.beats = !!beat?.beats(b);
-      const [x, y] = this.ballPath({ ...b, goal: b.want }, AT_KEEPER);
-      this.keeper.shot(x, y, Math.max(.05, toHim), { seen: b.t, beaten: b.beats, quick: !!beat });
+      this.keeper.shot(x, y, Math.max(.05, after), { seen: b.t, beaten: b.beats, quick: !!beat });
     }
-    if (beat && !b.sung && b.aim && b.land - beat.t < .09 && (!this.keeperOn || b.beats)) beat.sing(b);
-    if (this.keeperOn && !b.passed && b.s >= AT_KEEPER) {
+    const left = (1 - b.s) * b.time;
+    if (beat && !b.sung && b.aim && left < .09 && (!this.keeperOn || b.beats)) { b.land = beat.t + left; beat.sing(b); }
+    if (this.keeperOn && !b.passed && way <= dt) {
       b.passed = true;
-      b.p = this.ballPath(b, AT_KEEPER);
-      const [part, gap] = this.keeper.touches(b.p[0], b.p[1]), touched = gap < TOUCH && !b.beats;
+      const [part, gap] = this.keeper.touches(x, y), touched = gap < TOUCH && !b.beats;
       if (this.keeper.last) this.keeper.last.result = touched ? part : '';
-      if (touched) {
-        b.trail.push([...b.p, b.t]);
-        this.save(b, part, gap);
-        return;
-      }
+      if (touched) { b.p = [x, y, KEEPER_Z]; this.save(b, part, gap); return; }
     }
-    b.p = this.ballPath(b, b.s);
-    b.trail.push([...b.p, b.t]);
+    b.step(dt, b.goal, b.time);
+    b.remember(b.t);
     if (b.s >= 1) this.land(b);
   }
 }

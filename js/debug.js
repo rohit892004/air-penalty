@@ -3,6 +3,7 @@
 // The body tracking test: camera picture with your skeleton, the four kick rules, a live graph, a side view,
 // a check of every part, and a tip if something is wrong. The small panel shows the most important parts while you play.
 
+import { speedOf } from './ball.js';
 import { Game } from './game.js';
 import { ANKLES, BONES, HIPS, KNEES, LEG_NAME, NOSE, RULES, SHOULDERS } from './kicks.js';
 import { GOAL_H, GOAL_W, clamp } from './pitch.js';
@@ -156,7 +157,7 @@ export class Debug {
   }
 
   rules() {
-    const tr = this.tracker, d = tr.detector, list = rows(...d.needs());
+    const tr = this.tracker, d = tr.detector, list = rows(d.needs()[0], d.least);
     [...$('t-rules').rows].forEach((row, i) => {
       const [, key, unit, need, bigger, fmt, full] = list[i];
       setText(row.cells[1], (bigger ? 'over ' : 'under ') + fmt(need));
@@ -301,7 +302,7 @@ export class Debug {
     const b = document.createElement('b');
     b.textContent = `Kick ${this.count}: ${LEG_NAME[q.leg]} leg`;
     b.style.color = LEG[q.leg];
-    el.replaceChildren(b, `Aim: ${side}, ${high}\nFoot ${(q.speed / 2).toFixed(1)} m/s, power ${(q.power * 100).toFixed(0)}%`);
+    el.replaceChildren(b, `Aim: ${side}, ${high}\nFoot ${(q.speed / 2).toFixed(1)} m/s, ball ${(speedOf(q.power) * 3.6).toFixed(0)} km/h`);
   }
 
   // The last 30 seconds as a file with numbers.
@@ -327,7 +328,7 @@ export class Debug {
     $('m-rules').parentElement.hidden = !live;
     if (live) {
       this.picture($('m-cam'));
-      const list = rows(...d.needs());
+      const list = rows(d.needs()[0], d.least);
       [...$('m-rules').rows].forEach((row, i) => {
         const [, key, unit, need, bigger, fmt] = list[i], v = Math.max(0, m[key] * unit);
         setText(row.cells[1], `${fmt(v).split(' ')[0]}${bigger ? ' / ' : ', max '}${fmt(need)}`);

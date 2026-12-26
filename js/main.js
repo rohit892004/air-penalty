@@ -2,6 +2,7 @@
 //
 //   game.js     the rules            beat.js      the rules with music
 //   keeper.js   the goalkeeper       music.js     the songs and their clock
+//   ball.js     how the ball moves
 //   scene.js    the drawing          tracker.js   the camera and body tracking
 //   sound.js    the sounds           debug.js     the body tracking test
 
@@ -46,7 +47,6 @@ const debug = new Debug(game, tracker, sound);
 let debugMode = 0;                                   // 0 off, 1 body tracking test, 2 small panel while playing
 const live = () => tracker.running && tracker.ready;
 tracker.quiet = () => game.state !== 'play' && game.state !== 'count';
-tracker.expects = t => game.expects(t);
 
 // ------------------------------------------------------------------ start screen
 function showCamera() {
@@ -105,17 +105,16 @@ function stateChanged(state) {
   if (state === 'play') tracker.clearKicks();
   if (state === 'end') showResult();
   if (state === 'start') { showSettings(); showCamera(); if (debugMode !== 1) music.menu(); }
-  sound.crowd(music.song && state !== 'start' ? .3 : 1);
 }
 
 function showResult() {
   const prize = game.prize(), next = PRIZES[0];
   keep();
   setText($('prize'), prize ? `You won: ${prize}!` : `${next[0] - game.score} more points to win: ${next[1]}`);
-  const accuracy = game.kicks ? Math.round(100 * game.hits / game.kicks) : 0;
   const best = [game.best, game.newBest ? 'new best!' : 'best score'], beat = game.beat;
-  const list = beat ? [[beat.rank, 'rank'], [`${game.hits}/${beat.notes.length}`, 'targets hit'], [beat.count.perfect, 'perfect kicks'], [game.bestStreak, 'in a row'], best]
-    : [[`${game.hits}/${game.kicks}`, 'targets hit'], [`${accuracy}%`, 'accuracy'], [game.bestStreak, 'best streak'], best];
+  const fastest = [game.fastest ? `${Math.round(game.fastest * 3.6)} km/h` : '-', 'fastest kick'];
+  const list = beat ? [[beat.rank, 'rank'], [`${game.hits}/${beat.notes.length}`, 'targets hit'], [beat.count.perfect, 'perfect kicks'], fastest, best]
+    : [[`${game.hits}/${game.kicks}`, 'targets hit'], fastest, [game.bestStreak, 'best streak'], best];
   if (game.keeperOn && !beat) list.splice(2, 0, [game.saved, 'keeper saves']);
   $('stats').replaceChildren(...list.map(([value, label]) => {
     const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
@@ -314,7 +313,18 @@ function effects(seconds) {
 }
 
 // ------------------------------------------------------------------ the loop
-let last = performance.now(), lastPlace = '', lastView = 0;
+const CROWD = { start: .45, count: .8, play: 1, end: .8 };
+let last = performance.now(), lastPlace = '', lastView = 0, shaking = false;
+
+// A hard kick shakes the picture for a moment.
+function shake() {
+  const k = game.strike, on = !!k && k.t < .17 && k.power > .3 && game.state === 'play' && !calm.matches;
+  if (!on && !shaking) return;
+  const a = on ? 6 * k.power * (1 - k.t / .17) : 0;
+  $('scene').style.transform = on ? `translate(${(a * Math.sin(k.t * 90)).toFixed(1)}px, ${(a * Math.cos(k.t * 70)).toFixed(1)}px) scale(1.006)` : '';
+  shaking = on;
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   const real = (now - last) / 1000, dt = clamp(real, 0, .1);
@@ -332,6 +342,8 @@ function frame(now) {
   game.update(dt, on ? tracker.popKick() : null, on && tracker.handUp, !on || tracker.placed, now / 1000);
   if (calm.matches) game.excite = 0;
   scene.draw(game, dt, { outline: on && game.state !== 'start' ? tracker.outline : null, mirror: on, debug: debugMode === 2, bars: game.beat ? music.look(20) : null, still: calm.matches });
+  shake();
+  sound.crowd(CROWD[game.state] * (game.beat ? .75 : 1) * (1 + 1.1 * game.excite));              // the stands get louder when the ball is in
   if (game.state === 'end' && game.t > 4) music.menu();
   if (game.state === 'start' && music.song && !scene.looks.night && game.t > 1) scene.look(true);        // paint the stadium at night now, not in the countdown
   if (game.state === 'start') {

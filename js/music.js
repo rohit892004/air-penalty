@@ -15,6 +15,7 @@ export const SONGS = [
 ];
 const GAP = .10;                                 // the files have a click at the start, and the song begins so many seconds after it
 const LOUD = { a: [.85, .9, .95, .95], b: [.42, .75, .95, 1] };          // loudness of the layers for the multipliers 1 to 4
+const ROUND = .7;                                // loudness of the song in a round, so the ball, the net and the crowd are heard over it
 
 const now = () => performance.now() / 1000;
 
@@ -102,7 +103,7 @@ export class Music {
     if (this.silent) { this.zero = now() + wait + .1; this.playing = 'round'; return; }
     const from = c.currentTime + .12;
     this.zero = from + wait;
-    this.open(from, 0, 1);
+    this.open(from, 0, ROUND);
     this.playing = 'round';
   }
 
@@ -131,7 +132,7 @@ export class Music {
     this.filter.type = 'lowpass';
     this.filter.frequency.value = 20000;
     this.filter.Q.value = .4;
-    this.eyes ??= Object.assign(c.createAnalyser(), { fftSize: 1024, smoothingTimeConstant: .72 });       // for the lights
+    this.eyes ??= Object.assign(c.createAnalyser(), { fftSize: 1024, smoothingTimeConstant: .72, minDecibels: -103, maxDecibels: -33 });       // for the lights
     this.filter.connect(this.gain).connect(this.eyes).connect(this.sound.out);
     this.layers = {};
     this.nodes = this.parts.map(({ buffer, from: first }, i) => {

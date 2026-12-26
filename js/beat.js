@@ -1,8 +1,8 @@
 // beat.js - a round with music. The targets come on the beat, like in a rhythm game.
 //
 // A target appears two seconds before its kick, and a ring closes around it. When the ring touches the target, the player
-// kicks. The ball flies for about one beat, so it hits the target on the next one. The better the kick fits to the beat,
-// the more points it gives, and a kick right on the beat always beats the goalkeeper.
+// kicks. A real kick needs about one beat to the goal, so the ball hits the target on a beat again. The better the kick
+// fits to the beat, the more points it gives, and a good kick right on the beat always beats the goalkeeper.
 
 import { clamp, rnd } from './pitch.js';
 
@@ -10,7 +10,7 @@ import { clamp, rnd } from './pitch.js';
 export const ON_BEAT = { easy: [.14, .26], normal: [.10, .20], hard: [.08, .16] };       // seconds off the beat for PERFECT and for GREAT
 export const POINTS = { perfect: 10, great: 7, good: 4, early: 2 };    // times the multiplier, and double for a gold star
 export const NEED = [3, 4, 5];                                         // hits in a row for the multipliers x2, x3 and x4
-export const REACH = { easy: 9, normal: 3.6, hard: 1.9 };              // metres the ball may bend to the target of this beat
+export const REACH = { easy: 4, normal: 2.2, hard: 1.2 };              // metres next to the target of this beat that still hit it
 // When to kick in each part of a song. One row is one bar with four beats, x is a kick. run and sprint are for slow beats.
 export const PATTERNS = {
   easy: { calm: ['x...'], groove: ['x...'], rest: ['x...'], drop: ['x...', 'x...', 'x...', 'x.x.'], final: ['x...', 'x.x.'], run: ['x.x.', 'x...'], sprint: ['x.x.', 'x.x.', 'x...'] },
@@ -21,7 +21,7 @@ export const PATTERNS = {
 
 const LEAD = 1.9;                                // seconds a target is there before its kick, rounded to whole beats
 const GOOD = .5;                                 // seconds. A kick that is further off the beat does not count for the row
-const BEFORE = .35;                              // so many seconds before the beat the body tracker starts to expect the kick
+const STRONG = 16;                               // metres per second. A softer ball does not beat the goalkeeper, also on the beat
 const LAG = .08;                                 // seconds from the kick until the camera has seen it, before we know better
 const SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];                    // half tones of the bells, they fit to every chord
 const RANKS = [[.86, 'S'], [.7, 'A'], [.5, 'B'], [.3, 'C'], [0, 'D']];
@@ -68,6 +68,7 @@ export class Beat {
     this.count = { perfect: 0, great: 0, good: 0, early: 0, missed: 0 };
     this.offs = [];                              // the last kicks: how far off the beat they were
     this.worth = 0;                              // points without multiplier, for the rank
+    this.wide = 0;                               // kicks in a row that were on time but went to the wrong side
   }
 
   get beat() { return this.t / this.one; }
@@ -95,12 +96,6 @@ export class Beat {
   // When the player kicked, in seconds since the first beat.
   when(kick) { return this.music.at(kick.at) - (kick.spot ? .02 : this.lag); }
 
-  // Will the player kick about now? Then the body tracker needs less proof, so the ball flies without delay. t: page clock
-  expects(t) {
-    const at = this.music.at(t) - this.lag;
-    return this.game.state === 'play' && this.game.targets.some(x => x.state === 'live' && x.note && !x.locked && at > x.note.t - BEFORE && at < x.note.t + GOOD);
-  }
-
   // Which target does he mean? The one whose beat is nearest.
   meant(kick) {
     const at = this.when(kick);
@@ -109,13 +104,11 @@ export class Beat {
     return best;
   }
 
-  // The ball should arrive on a beat: one beat after the kick, or half a beat earlier or later when that is too near or too far.
-  arrive(target) {
-    const half = this.one / 2, most = Math.max(.85, this.one + .3);
-    let at = target ? target.note.t + this.one : Math.ceil((this.t + .4) / half) * half;
-    while (at - this.t < .3) at += half;
-    while (at - this.t > most) at -= half;
-    return at;
+  // A hit sounds best on a beat or between two beats. For that the way to the goal may take a little longer or shorter.
+  // from: when the ball left, time: seconds that this kick needs
+  fit(from, time) {
+    const step = this.one > .6 ? this.one / 4 : this.one / 2, at = Math.round((from + time) / step) * step - from;
+    return Math.abs(at - time) < .25 * time ? at : time;
   }
 
   grade(kick, target) {
@@ -124,22 +117,23 @@ export class Beat {
   }
 
   // On the beat the goalkeeper has no chance.
-  beats(b) { return !!b.aim?.note && ['perfect', 'great'].includes(this.grade(b.kick, b.aim).name); }
+  beats(b) { return !!b.aim?.note && b.speed > STRONG && ['perfect', 'great'].includes(this.grade(b.by, b.aim).name); }
 
   // The sound of a hit, a moment before the ball arrives, so it is exactly on the beat.
   sing(b) {
-    const { name } = this.grade(b.kick, b.aim), { key, lift } = this.song;
+    const { name } = this.grade(b.by, b.aim), { key, lift } = this.song;
     const tone = key - 12 + SCALE[Math.min(this.combo, SCALE.length - 1)] + (lift && b.land >= lift[0] * 4 * this.one ? lift[1] : 0);
     b.sung = true;
-    this.music.hit(b.aim.bonus ? 'star' : 'chime', b.land, { rate: b.aim.bonus ? 1 : 2 ** (tone / 12), gain: name === 'good' || name === 'early' ? .3 : .5 });
-    if (name === 'perfect') this.music.hit('boom', b.land, { gain: .8 });
-    this.music.hit('net', b.land, { gain: .6 });
+    this.music.hit(b.aim.bonus ? 'star' : 'chime', b.land, { rate: b.aim.bonus ? 1 : 2 ** (tone / 12), gain: name === 'good' || name === 'early' ? .2 : .36 });
+    if (name === 'perfect') this.music.hit('boom', b.land, { gain: .55 });
+    this.music.hit('net', b.land, { gain: .7 + .6 * Math.min(1, b.speed / 28) });
   }
 
   // The ball hit a target. Returns the points.
   hit(target, b) {
-    const { off, name } = this.grade(b.kick, target), raw = POINTS[name];
+    const { off, name } = this.grade(b.by, target), raw = POINTS[name];
     this.count[name]++;
+    this.wide = 0;
     if (name === 'early') return this.pop(target, 'EARLY', name, raw * this.mult);
     this.combo++;
     this.best = Math.max(this.best, this.combo);
@@ -153,7 +147,7 @@ export class Beat {
     }
     this.music.setLevel(this.mult);
     this.offs = [...this.offs.slice(-3), off];
-    if (!b.kick.spot && Math.abs(off) < .35) this.game.lags = [...this.game.lags, Math.round((off + this.lag) * 1000) / 1000].slice(-12);
+    if (!b.by.spot && Math.abs(off) < .35) this.game.lags = [...this.game.lags, Math.round((off + this.lag) * 1000) / 1000].slice(-12);
     return this.pop(target, name === 'good' ? (off < 0 ? 'EARLY' : 'LATE') : name.toUpperCase(), name, raw * this.mult * (target.bonus ? 2 : 1));
   }
 
@@ -183,6 +177,7 @@ export class Beat {
   tip() {
     const { missed, perfect, great, good } = this.count, hits = perfect + great + good;
     if (!hits && this.t < 4.5) return 'Kick when the ring closes!';
+    if (this.wide > 1) return 'Kick to the side of the target!';
     if (missed >= 3 && missed > hits) return 'Kick when the ring touches the target';
     if (this.offs.length > 3 && this.combo > 0) {
       const early = this.offs.filter(o => o < -ON_BEAT[this.game.level][1]).length, late = this.offs.filter(o => o > ON_BEAT[this.game.level][1]).length;

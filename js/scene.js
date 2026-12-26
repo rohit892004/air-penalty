@@ -8,6 +8,7 @@
 import { BALL_R, CX, GOAL_H, GOAL_W, GOAL_Z, SPOT_Z, clamp, easeOutBack, goalXY, pt, scale } from './pitch.js';
 import { SAD, THUMB } from './game.js';
 import { KEEPER_Z } from './keeper.js';
+import { BOARD_Z } from './ball.js';
 import { NEED } from './beat.js';
 
 const FILES = ['stadium-wide', 'stadium-tall', 'crowd-a', 'crowd-b', 'ball', 'icons'];
@@ -26,7 +27,8 @@ const ROW = ['255,255,255', '70,214,255', '255,84,190', '255,196,40'];          
 const WORD = { perfect: '#8ff4ff', great: '#9dff9a', good: '#ffd873', early: '#d2c8d8' };
 const POWER = { calm: .55, groove: .8, rest: .4, drop: 1, final: 1, run: .8, sprint: 1 };                    // how much light in each part of a song
 const LAMPS = [75, 222, 375, 887, 1041, 1187], LAMP_Y = 142, BOARD = { y0: 414, y1: 503 }, COLUMNS = 22;
-const NIGHT = 'rgb(112,102,186)';
+const NIGHT = 'rgb(108,100,172)', NIGHT_GRASS = 'rgb(168,190,182)', GRASS_Y = 504;                // the stands are dark, the floodlights shine on the grass
+const BITS = ['#3f8f35', '#5bb04a', '#2f6f2a', '#7a5a34'];
 const PAPER = ['#ffb81c', '#ff4e4e', '#46b8ff', '#3ae28e', '#ff96ec'];
 const FONT = '"Barlow Condensed", "Arial Narrow", sans-serif';
 
@@ -109,16 +111,20 @@ export class Scene {
       const whole = (g, im, r) => g.drawImage(im, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
       const tint = (g, only) => {
         if (!night) return;
-        g.globalCompositeOperation = only ? 'source-atop' : 'multiply';                  // only: just the people, not the air between them
-        g.fillStyle = only ? 'rgba(20,12,60,.52)' : NIGHT;
-        g.fillRect(v.x0, v.y0, v.W, v.H);
-        if (!only) {                                               // a pool of light on the grass between ball and goal
-          const pool = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-          pool.addColorStop(0, 'rgba(120,150,255,.34)'); pool.addColorStop(.55, 'rgba(110,130,255,.14)'); pool.addColorStop(1, 'rgba(90,110,255,0)');
+        if (only) {                                                // just the people, not the air between them
+          g.globalCompositeOperation = 'source-atop';
+          g.fillStyle = 'rgba(20,12,60,.5)';
+          g.fillRect(v.x0, v.y0, v.W, v.H);
+        } else {
+          g.globalCompositeOperation = 'multiply';
+          g.fillStyle = NIGHT; g.fillRect(v.x0, v.y0, v.W, GRASS_Y - v.y0);
+          g.fillStyle = NIGHT_GRASS; g.fillRect(v.x0, GRASS_Y, v.W, v.y0 + v.H - GRASS_Y);
+          const pool = g.createRadialGradient(0, 0, 0, 0, 0, 1);   // brighter between ball and goal
+          pool.addColorStop(0, 'rgba(226,255,214,.26)'); pool.addColorStop(.55, 'rgba(210,255,210,.11)'); pool.addColorStop(1, 'rgba(200,255,200,0)');
           g.save();
           g.globalCompositeOperation = 'lighter';
           g.fillStyle = pool;
-          g.translate(CX, 610); g.scale(760, 210); g.fillRect(-1, -.42, 2, 1.42);
+          g.translate(CX, 600); g.scale(800, 240); g.fillRect(-1, -.4, 2, 1.4);
           g.restore();
         }
         g.globalCompositeOperation = 'source-over';
@@ -174,9 +180,9 @@ export class Scene {
     if (this.dark > 0 && this.dark < 1) this.dim(1 - Math.abs(this.dark * 2 - 1));                // the lamps go off for a moment
     if (show) this.show(show, bars);
     if (game.netHit) {
-      const [x, y, t] = game.netHit;
+      const [x, y, t, strong] = game.netHit;
       this.paste(this.netSides);
-      netLines(g, [bulge(x, y, Math.exp(-5.5 * t) * Math.cos(17 * t))], .46);
+      netLines(g, [bulge(x, y, strong * Math.exp(-4.4 * t) * Math.cos(15 * t))], .46);
     } else this.paste(this.netStill);
 
     if (game.state === 'start') {
@@ -194,12 +200,12 @@ export class Scene {
     if (show) this.goalLight(show);
     for (const b of balls) if (z(b) > KEEPER_Z && z(b) <= GOAL_Z + .02) this.ball(b);
     if (game.keeperOn) game.keeper.draw(g);
-    if (next) this.floorRing(beat, next);
     for (const b of balls) {
       if (z(b) > KEEPER_Z) continue;
-      this.ball(b, show);
+      this.ball(b);
       if (b.state === 'held') game.keeper.draw(g, true);          // his fingers are in front of the ball
     }
+    if (game.strike && game.strike !== this.struck) this.bits(this.struck = game.strike);
     for (const t of game.targets) if (t.state === 'missed') this.missed(t);
     for (const s of game.sparks.splice(0)) this.burst(s, !!beat && !still);
     this.flying(dt);
@@ -230,7 +236,7 @@ export class Scene {
     g.globalCompositeOperation = 'lighter';
     if (bars && !still) this.board(bars, colours, power);
     if (this.rich > 1 && power > .02) {                            // the grass takes the colour of the lamps
-      g.globalAlpha = power * (.10 + .30 * pulse);
+      g.globalAlpha = power * (.05 + .20 * pulse);
       g.drawImage(this.floor[colours[Math.floor(beat / 4) & 1]], CX - 760, 480, 1520, 230);
     }
     if (this.rich > 1 && power > .02) {
@@ -280,18 +286,6 @@ export class Scene {
     g.globalCompositeOperation = 'source-over';
   }
 
-  // The ring around the target and the one around the ball close at the same time. Then the player kicks.
-  floorRing(beat, t) {
-    const near = clamp(beat.ring(t), 0, 1), g = this.ctx, [x, y] = pt(0, 0, SPOT_Z), r = 62 + 330 * near;
-    g.strokeStyle = near < .06 ? '#ffd45a' : 'rgba(255,255,255,.85)';
-    g.globalAlpha = clamp(1.15 - near, .12, 1);
-    g.lineWidth = 3 + 7 * (1 - near) ** 2;
-    g.beginPath();
-    g.ellipse(x, y, r, r * .24, 0, 0, 7);
-    g.stroke();
-    g.globalAlpha = 1;
-  }
-
   // How many times the points count, and how far it is to the next step. It is drawn once and then copied until it changes.
   gauge(beat) {
     const v = this.view, low = v.y0 + v.H, room = v.W >= 1190, x = room ? (v.x0 + 188) / 2 : v.x0 + 92, y = room ? 345 : Math.min(low - 150, 660), m = beat.mult;
@@ -322,11 +316,12 @@ export class Scene {
   }
 
   // "PERFECT" and the points
-  cheer({ x, y, text, sub, t, kind }) {
+  cheer({ x, y, text, sub, speed, t, kind }) {
     const [px, py] = pt(x, y + .55 * (1 - Math.exp(-3 * t)), GOAL_Z), a = clamp(Math.min(t / .05, (1.05 - t) / .3), 0, 1), grow = easeOutBack(t / .18), size = kind === 'perfect' ? 66 : 54;
     const half = text.length * size * .22, cx = clamp(px, this.view.x0 + half + 14, this.view.x0 + this.view.W - half - 14);
     this.words(text, cx, py, size * grow, { big: true, alpha: a, color: WORD[kind], shadow: 4 });
     this.words(sub, cx, py + size * .78, 44 * grow, { big: true, alpha: a, shadow: 3 });
+    if (speed) this.words(speed, cx, py + size * .78 + 38, 27, { alpha: a, shadow: 2 });
   }
 
   // A target bursts.
@@ -337,6 +332,12 @@ export class Scene {
       this.sparks.push({ x: px, y: py, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 90, t: 0, life: R(.35, .75), size: R(4, 11), col: i % 4 ? SPLASH[colour] : WHITE });
     }
     if (many) this.sparks.push({ x: px, y: py, t: 0, life: .38, wave: strong ? 190 : 130, col: strong ? WORD.perfect : WHITE });
+  }
+
+  // Somebody kicked: grass flies up where the ball was.
+  bits({ power }) {
+    const [x, y] = pt(0, .02, SPOT_Z), R = (a, b) => a + (b - a) * Math.random();
+    for (let i = 0; i < 6 + 12 * power; i++) this.sparks.push({ x: x + R(-26, 26), y: y + R(-4, 6), vx: R(-150, 150), vy: -R(90, 190 + 170 * power), t: 0, life: R(.3, .6), size: R(3, 7), col: BITS[Math.floor(R(0, 4))] });
   }
 
   flying(dt) {
@@ -453,11 +454,13 @@ export class Scene {
     this.words('MISSED', x, up, 34, { big: true, alpha: a, shadow: 2 });
   }
 
-  pop({ x, y, text, t, kind }) {
-    const [px, py] = pt(x, y + 1.35 * (1 - Math.exp(-2.4 * t)), GOAL_Z), a = clamp(Math.min(t / .1, (1.25 - t) / .35), 0, 1);
+  pop({ x, y, z = GOAL_Z, text, speed, t, kind }) {
+    const [px, py] = pt(x, Math.min(y + (z < GOAL_Z ? .4 : 1) * (1 - Math.exp(-2.4 * t)), 2.75), z), a = clamp(Math.min(t / .1, (1.25 - t) / .35), 0, 1);
+    if (kind === 'weak') { this.words(text, px, py, 34, { big: true, alpha: a, shadow: 2 }); this.words('Kick harder', px, py + 34, 28, { alpha: a, shadow: 2 }); return; }
     const word = text.length > 4;                                  // "SAVED!" is bigger than "+13"
     this.blob(kind, px, py, (word ? 250 : 104) * easeOutBack(t / .22), a);
     this.words(text, px, py, word ? 58 : 42, { big: true, alpha: a, shadow: word ? 3 : 0 });
+    if (speed) this.words(speed, px, py + (word ? 48 : 58), 27, { alpha: a, shadow: 2 });
   }
 
   blob(kind, x, y, w, alpha) {
@@ -467,19 +470,11 @@ export class Scene {
     this.ctx.globalAlpha = 1;
   }
 
-  ball(b, show = null) {
-    const g = this.ctx;
-    let [x, y, z] = b.p, grow = 1;
-    if (b.trail.length > 2) this.trail(b);
-    if (b.state === 'ready') {
-      grow = easeOutBack(b.t / .22);
-      if (grow < .05) return;
-      y = BALL_R * grow;
-      if (show && !show.still) { const f = show.beat - Math.floor(show.beat); y += .32 * f * (1 - f); }        // it hops and lands on every beat
-    }
-    const [px, py] = pt(x, y, z), r = BALL_R * scale(z) * grow, [sx, sy] = pt(x, 0, z);
-    const h = Math.max(0, 1 - (y - BALL_R) / 2.2);                 // shadow on the grass
-    if (h > 0 && b.state !== 'held' && (z < GOAL_Z || b.inside)) {
+  ball(b) {
+    const g = this.ctx, [x, y, z] = b.p, [px, py] = pt(x, y, z), r = BALL_R * scale(z), [sx, sy] = pt(x, 0, z), alpha = b.alpha;
+    if (b.state === 'fly') this.trail(b);
+    const h = Math.max(0, 1 - (y - BALL_R) / 2.2) * alpha;         // shadow on the grass
+    if (h > 0 && b.state !== 'held' && z < BOARD_Z) {
       const w = r * 2.1 * (1.25 - .25 * h);
       g.fillStyle = `rgba(10,34,14,${.41 * h})`;
       g.beginPath();
@@ -487,27 +482,30 @@ export class Scene {
       g.fill();
     }
     const turn = ((Math.floor(b.spin / (2 * Math.PI) * BALL_FRAMES) % BALL_FRAMES) + BALL_FRAMES) % BALL_FRAMES;
-    const a = b.state !== 'loose' && b.state !== 'held' || b.t < .5 ? 1 : 1 - (b.t - .5) / .12;
-    this.cell(this.pic.ball, turn, BALL_COLS, BALL_CELL, px, py, r * 2, clamp(a, 0, 1));
+    if (b.state === 'fly' && b.t < .07) {                          // the kick presses it flat for a moment
+      const f = 1 - b.t / .07;
+      g.save();
+      g.translate(px, py + r * .1 * f); g.scale(1 + .13 * f, 1 - .12 * f);
+      this.cell(this.pic.ball, turn, BALL_COLS, BALL_CELL, 0, 0, r * 2, alpha);
+      g.restore();
+    } else this.cell(this.pic.ball, turn, BALL_COLS, BALL_CELL, px, py, r * 2, alpha);
   }
 
+  // A fast ball leaves a short blur behind it.
   trail(b) {
-    const now = b.state === 'fly' ? b.t : b.t + b.time;
-    let P = b.trail.map(([x, y, z, t]) => [...pt(x, y, z), BALL_R * scale(z), Math.max(0, 1 - (now - t) / .34)]);
-    if (b.state === 'fly') P = P.slice(0, -1);
-    const n = P.length;
+    const P = b.trail.slice(0, -1).map(([x, y, z, t]) => [...pt(x, y, z), BALL_R * scale(z), Math.max(0, 1 - (b.t - t) / .16)]), n = P.length;
     if (n < 3) return;
     const side = [[], []], g = this.ctx, [ax, ay] = P[0], dx = P[n - 1][0] - ax, dy = P[n - 1][1] - ay, long = dx * dx + dy * dy;
     if (long < 4) return;
-    const fade = g.createLinearGradient(ax, ay, P[n - 1][0], P[n - 1][1]);
+    const fade = g.createLinearGradient(ax, ay, P[n - 1][0], P[n - 1][1]), fast = clamp((b.speed - 12) / 16, .25, 1);
     let last = 0;
     P.forEach(([x, y, r, f], i) => {
       const p = P[Math.max(0, i - 1)], q = P[Math.min(n - 1, i + 1)], len = Math.hypot(q[0] - p[0], q[1] - p[1]) + 1e-6;
-      const w = r * .66 * (.12 + .88 * i / (n - 1)) * f ** .4, nx = -(q[1] - p[1]) / len * w, ny = (q[0] - p[0]) / len * w;
+      const w = r * .82 * (.35 + .65 * i / (n - 1)), nx = -(q[1] - p[1]) / len * w, ny = (q[0] - p[0]) / len * w;
       side[0].push([x + nx, y + ny]);
       side[1].unshift([x - nx, y - ny]);
       last = clamp(((x - ax) * dx + (y - ay) * dy) / long, last, 1);
-      fade.addColorStop(last, `rgba(255,255,255,${.95 * Math.min(1, f * 1.7)})`);
+      fade.addColorStop(last, `rgba(255,255,255,${.46 * fast * f})`);
     });
     g.fillStyle = fade;
     g.beginPath();
