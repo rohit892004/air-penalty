@@ -21,7 +21,6 @@ export const PATTERNS = {
 
 const LEAD = 1.9;                                // seconds a target is there before its kick, rounded to whole beats
 const GOOD = .5;                                 // seconds. A kick that is further off the beat does not count for the row
-const STRONG = 16;                               // metres per second. A softer ball does not beat the goalkeeper, also on the beat
 const LAG = .08;                                 // seconds from the kick until the camera has seen it, before we know better
 const SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];                    // half tones of the bells, they fit to every chord
 const RANKS = [[.86, 'S'], [.7, 'A'], [.5, 'B'], [.3, 'C'], [0, 'D']];
@@ -117,7 +116,7 @@ export class Beat {
   }
 
   // On the beat the goalkeeper has no chance.
-  beats(b) { return !!b.aim?.note && b.speed > STRONG && ['perfect', 'great'].includes(this.grade(b.by, b.aim).name); }
+  beats(b) { return !!b.aim?.note && ['perfect', 'great'].includes(this.grade(b.by, b.aim).name); }
 
   // The sound of a hit, a moment before the ball arrives, so it is exactly on the beat.
   sing(b) {

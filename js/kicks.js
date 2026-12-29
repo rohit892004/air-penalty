@@ -19,9 +19,9 @@
 // A webcam on top of a big screen looks down on the player. Then the kicking foot does not go up in the picture,
 // it goes down. fromAbove() finds these kicks.
 //
-// A light movement of a leg is no kick. The foot must be faster than LEAST, and the faster it is, the harder the shot.
-// A foot that was only seen behind its knee must be much faster, because a leg that only bends back is no kick either.
-// And it must go past its place, at least PAST metres. A leg that only swings a little stops there.
+// The faster the foot, the harder the shot. A soft kick counts too, because children and older people kick softly.
+// Then the player must stand on the other foot, and the kicking foot must go clearly past its place: the slower it is,
+// the further. See WAY and STANDS. A leg that only bends back or trembles stops before that, and a step does not come back.
 
 export const NOSE = 0;
 export const SHOULDERS = [11, 12], HIPS = [23, 24], KNEES = [25, 26], ANKLES = [27, 28], WRISTS = [15, 16];
@@ -33,18 +33,40 @@ export const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23]
 export const RULES = {
   LIFT: 0.28,        // torsos, how high the foot must be
   SPEED: 1.5,        // torsos per second, from here on the game looks at a foot
-  LEAST: 5,          // torsos per second, a slower foot is no kick (2.5 metres per second)
-  BACK: 8.7,         // the same for a foot that was only seen behind its knee
-  PAST: 0.11,        // metres. So far the foot goes past its place, to the front or to the side
-  SURE: 9.5,         // but a foot as fast as this is a kick at once, nobody waits for that
-  SOFT: 4.2,         // a foot as fast as this gives the softest shot,
+  LEAST: 1.1,        // torsos per second, a slower foot is no kick (half a metre per second)
+  SURE: 9.5,         // a foot as fast as this is a kick at once, nobody asks how far it went
+  SOFT: 1.5,         // a foot as fast as this gives the softest shot,
   HARD: 15,          // and this the hardest one
   KNEE_FRONT: 0.20,  // metres the knee must be in front of the hip
   SHIN_BACK: 0.03,   // metres the foot may still be behind the knee
   TORSO: 0.50,       // metres, only used to compare the 3D points with the picture
-  MAX_WAIT: 0.10,    // so many seconds after the call the direction can still change
+  MAX_WAIT: 0.10,    // so many seconds after the call the direction can still change,
+  SOFT_WAIT: 0.30,   // or so many when it began softly: the foot can still get faster
   REST: 0.5,         // minimum seconds between two kicks
 };
+// So far a foot must go past its place, in metres. Many small movements of a leg are slow, so a slow foot must go further.
+// Between the two speeds (torsos per second) it changes evenly.
+const WAY = {
+  SLOW: [1.1, 0.18], QUICK: [6, 0.08],
+  AFTER_SWING: { BACK: 0.1, SLOW: [2.4, 0.08], QUICK: [6, 0.055] },      // the foot was so far back before: then it is a kick for sure
+  LOW: 0.65, HIGH: 1.1, FLAT: 0.55, TILT: 1.72,                          // a low camera sees less of the way to the front, so there it is only this part
+  SIDE: 0.6,         // the way to the side counts less, because steps go to the side
+  START: 0.04,       // from here on the foot is on its way,
+  UP: 0.12,          // when it is not so high in the picture. That is a backswing
+  TURNS: 0.93,       // without a backswing it can also be a step. A kicking foot comes back: only this part of the way is left
+  LONGEST: 1.6,      // seconds, a slower movement is no kick
+};
+// Does the player stand on the other foot? People who walk or dance have quick feet too.
+const STANDS = {
+  REST: 0.7,         // so long the other foot was at its place before a slow kick,
+  SHORT: 0.45,       // and so long before one that is
+  FASTER: 3.5,       // faster than this
+  FOOT: [0.12, 0.3], // torsos the standing foot may be away from its place, before the kick and while the other foot is on its way
+  HIPS: [0.15, 0.25],// the same for the hips
+};
+// If not, only a faster foot counts. Torsos per second: for a knee in front, for a kick seen from above,
+// and for a foot that was only seen behind its knee. That one must be FAST when the hips move more than HIPS.
+const WALKS = { FRONT: 3.3, ABOVE: 5, BEHIND: 5.5, FAST: 9, HIPS: 0.45 };
 // The backswing of a hard kick brings the foot up to the hips, and then the camera can take it for a foot in front.
 const BEHIND = {
   SHIN: 0.12,        // metres. So far behind the knee a foot is behind for sure,
@@ -91,7 +113,7 @@ const CALM = { TIME: 0.4, MOVE: 0.07 };
 // After TIME seconds we believe it.
 const JUMP = { SIDE: 0.25, TIME: 0.25 };
 
-const FORWARD = 'Kick forward, towards the camera', HARDER = 'Kick harder!';
+const FORWARD = 'Kick forward, towards the camera', FURTHER = 'Swing your foot a little further', STILL = 'Stand still on your other foot';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const median = list => {
@@ -99,6 +121,9 @@ export const median = list => {
   return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0;
 };
 const push = (list, v, max) => { list.push(v); if (list.length > max) list.shift(); };
+// the same for lists where every entry begins with its time: they keep the last seconds
+const keep = (list, v, seconds) => { list.push(v); while (v[0] - list[0][0] > seconds) list.shift(); };
+const between = (v, [v0, a], [v1, b]) => a + (b - a) * clamp((v - v0) / (v1 - v0), 0, 1);
 
 // The highest speed of a foot in the last moments. list: [time, lift, dx]
 function fastest(list, t, lift, dx, oldest) {
@@ -112,7 +137,8 @@ function fastest(list, t, lift, dx, oldest) {
 
 export class KickDetector {
   constructor(sensitivity = 1) {
-    this.sensitivity = sensitivity;
+    this.sensitivity = sensitivity;                  // the player can change this one with + and -
+    this.ease = 1;                                   // and this one belongs to the level: more than 1 for softer kicks
     this.torsos = [];
     this.gaps = [];                                  // seconds between the last pictures
     this.gap = 1 / 30;
@@ -136,10 +162,14 @@ export class KickDetector {
     this.move = null;                                // a foot on its way, for kicks seen from above
     this.path = [[], []];                            // where each foot was in space: [time, x, y, z] in metres
     this.deep = [0, 0];                              // how fast each foot is in space, torsos per second. A foot that comes straight at the camera hardly moves in the picture
-    this.tops = [[], []];                            // and how fast it was in the last second: [time, speed]
+    this.tops = [[], []];                            // and how fast it was in the last seconds: [time, speed in space, speed in the picture]
     this.stood = [null, null];                       // how far in front of the hips each foot stands, metres
     this.past = [[], []];                            // how far each foot is away from its place: [time, to the side, down, to the front], metres
+    this.trips = [null, null];                       // each foot on its way to the front and back, see softKick()
+    this.homeT = [null, null];                       // since when each foot is at its place, seconds
+    this.still = [];                                 // how far everything is away from its place: [time, right foot, left foot, hips], torsos
     this.armed = true;
+    this.soft = false;                               // the last kick began softly
     this.kicked = null;                              // the last kick: its leg, and how high the foot is while it is still up
     this.lastKick = -9;
     this.lift = [0, 0];
@@ -148,7 +178,7 @@ export class KickDetector {
     this.firstT = null;
     // only for the debug screens and the report file
     this.world = null;
-    this.now = [0, 1].map(() => ({ lift: 0, knee: 0, shin: 0, speed: 0, ok: [false, false, false, false] }));
+    this.now = [0, 1].map(() => ({ front: 0, speed: 0, lift: 0, knee: 0, shin: 0, ok: [false, false, false, false] }));
     this.tries = [null, null];
     this.log = [];
     this.events = [];
@@ -166,12 +196,19 @@ export class KickDetector {
   get moving() { return !!(this.open || this.maybe || this.move); }
 
   // The player left the picture in the middle of a movement.
-  drop() { this.close(); this.maybe = this.move = null; }
+  drop() { this.close(); this.maybe = this.move = null; this.trips = [null, null]; }
 
-  // Smallest foot height for a kick at this sensitivity, and the speed from which on we look at a foot.
-  needs() { return [RULES.LIFT / this.sensitivity, RULES.SPEED / this.sensitivity]; }
+  // Bigger numbers find softer kicks.
+  get help() { return this.sensitivity * this.ease; }
+  // Smallest foot height for a kick, and the speed from which on we look at a foot.
+  needs() { return [RULES.LIFT / this.help, RULES.SPEED / this.help]; }
   // A slower foot is no kick.
-  get least() { return RULES.LEAST / this.sensitivity; }
+  get least() { return RULES.LEAST / this.help; }
+  // So far (metres) a foot with this speed must go past its place, when there was no backswing.
+  far(speed) {
+    const seen = clamp(WAY.FLAT + WAY.TILT * median(this.tilts), WAY.LOW, WAY.HIGH);
+    return seen * between(speed * this.help, WAY.SLOW, WAY.QUICK) / this.help;
+  }
 
   // A camera on top of a screen looks down, a laptop camera looks up. While the player stands still,
   // the line from hips to feet shows us that tilt, so we can turn the points level.
@@ -261,21 +298,22 @@ export class KickDetector {
       shins[leg] = world[a][2] - world[KNEE[leg]][2];
       if (lift > needLift && shins[leg] > BEHIND.SHIN) this.back[leg] = [t, ...at(leg)];
       const b = this.back[leg], behind = !!b && t - b[0] < BEHIND.TIME && Math.hypot(at(leg)[0] - b[1], at(leg)[1] - b[2]) < BEHIND.NEAR;
-      this.front[leg] = knees[leg] < -RULES.KNEE_FRONT && shins[leg] < RULES.SHIN_BACK && !behind;
+      this.front[leg] = knees[leg] < -RULES.KNEE_FRONT && shins[leg] < RULES.SHIN_BACK + 0.5 * Math.max(0, -knees[leg] - RULES.KNEE_FRONT) && !behind;
       speeds[leg] = this.jump ? 0 : fastest(hist, t, lift, dx, oldest) * missed;
       if (!this.jump) push(hist, [t, lift, dx], 12);
     }
-    this.space(t, xy, hip, size, ANKLE, oldest, missed, spot);
     const flat = [...speeds];                           // the speed in the picture alone
+    this.space(t, xy, hip, size, ANKLE, oldest, missed, spot, flat);
     for (const leg of [0, 1]) {
       const speed = (flat[leg] + this.deep[leg]) / 2;
       speeds[leg] = Math.max(flat[leg], this.deep[leg]);
-      this.now[leg] = { lift: this.lift[leg], knee: -knees[leg], shin: shins[leg], speed,
-        ok: [this.lift[leg] > needLift, knees[leg] < -RULES.KNEE_FRONT, shins[leg] < RULES.SHIN_BACK, speed >= this.least] };
+      const place = this.past[leg].at(-1), front = place?.[0] === t ? Math.hypot(Math.max(0, place[2]), Math.max(0, place[3])) : 0;
+      this.now[leg] = { front, speed, lift: this.lift[leg], knee: -knees[leg], shin: shins[leg],
+        ok: [front > this.far(speed), speed > this.least, this.lift[leg] > needLift, knees[leg] < -RULES.KNEE_FRONT] };
       this.explain(t, leg, needLift);
     }
     push(this.log, [t, this.state, ...[0, 1].flatMap(l => [this.now[l].lift, this.now[l].knee, this.now[l].shin, this.now[l].speed]),
-      vis[ANKLE[0]], vis[ANKLE[1]], size, median(this.tilts)], 900);
+      vis[ANKLE[0]], vis[ANKLE[1]], size, median(this.tilts), this.now[0].front, this.now[1].front], 900);
     const up = this.lift[1] > this.lift[0] ? 1 : 0, high = this.lift[up];
     const otherUp = this.upT[1 - up];                   // when the other foot was up last
     if (high > UNSURE.OTHER_UP) this.upT[up] = t;
@@ -286,7 +324,7 @@ export class KickDetector {
   }
 
   // How fast is each foot in space, not only in the picture? And how far is it away from its place?
-  space(t, xy, hip, size, ANKLE, oldest, missed, spot) {
+  space(t, xy, hip, size, ANKLE, oldest, missed, spot, flat) {
     if (this.jump) { this.deep = [0, 0]; return; }
     const w = this.world, mid = (w[HIPS[0]][2] + w[HIPS[1]][2]) / 2, stands = this.home[0] && this.home[1] && this.away(spot).every(a => a < 0.06);
     for (const leg of [0, 1]) {
@@ -295,18 +333,19 @@ export class KickDetector {
       for (const [t0, x0, up0, z0] of this.path[leg]) if (t - t0 >= 0.05 && t - t0 <= oldest) best = Math.max(best, Math.hypot(x - x0, up - up0, z - z0) / (t - t0));
       this.deep[leg] = best / RULES.TORSO * missed;
       push(this.path[leg], [t, x, up, z], 12);
-      push(this.tops[leg], [t, this.deep[leg]], 40);
+      keep(this.tops[leg], [t, this.deep[leg], flat[leg]], 2);
       if (stands) this.stood[leg] = (this.stood[leg] ?? z) + 0.25 * (z - (this.stood[leg] ?? z));
       const place = this.home[leg], side = place ? spot[2 * leg] - place[0] : 0, down = place ? spot[2 * leg + 1] - place[1] : 0;
-      push(this.past[leg], [t, side * RULES.TORSO, down * RULES.TORSO, z - (this.stood[leg] ?? z)], 40);
+      keep(this.past[leg], [t, side * RULES.TORSO, down * RULES.TORSO, z - (this.stood[leg] ?? z)], 2);
     }
   }
 
   // The rules at the top of this file.
   rules(t, xy, vis, h, { spot, hip, size, up, high, otherUp, dxs, speeds, flat, needLift, needSpeed, oldest, ANKLE }) {
-    // both feet must come back down before the next kick
+    // both feet must come back down before the next kick. After a soft one the real kick can follow, so nobody waits for the feet
     if (!this.armed) {
-      if ((high < needLift * 0.75 || (this.home[0] && this.home[1] && this.away(spot).every(a => a < 0.18))) && t - this.lastKick > RULES.REST) this.armed = true;
+      const down = this.soft ? !this.open : high < needLift * 0.75 || (this.home[0] && this.home[1] && this.away(spot).every(a => a < 0.18));
+      if (down && t - this.lastKick > RULES.REST) this.armed = true;
       this.move = null;
       return null;
     }
@@ -321,6 +360,10 @@ export class KickDetector {
     }
     const above = this.fromAbove(t, spot, [hip[0] / size, hip[1] / size], h / size, vis[ANKLE[0]] > 0.25 && vis[ANKLE[1]] > 0.25, oldest);
     if (above) return above;
+    for (const leg of [0, 1]) {
+      const kick = vis[ANKLE[leg]] > 0.25 && this.softKick(t, leg, spot, hip[0] / size);
+      if (kick) return kick;
+    }
 
     // No clear kick. Maybe the depth is wrong: see the rule for quick feet at the top of this file.
     if (!m) {
@@ -367,6 +410,68 @@ export class KickDetector {
     return t - m.down < Math.max(UNSURE.PATIENCE, 1.5 * this.gap) ? null : this.noKick(t, 'Step ignored: the foot did not come back');
   }
 
+  // How far is a foot in front of its place, in metres? In the picture it is lower then, and its depth changes.
+  ahead([, side, down, front]) {
+    const way = Math.hypot(Math.max(0, down), Math.max(0, front));
+    return way < WAY.START || down < -WAY.UP ? 0 : Math.hypot(WAY.SIDE * side, way);
+  }
+
+  // A soft kick: the foot comes to the front slowly, or not far. After a backswing it counts as soon as it is past its place.
+  // Without a backswing it can also be a step, so then the foot must turn round first.
+  softKick(t, leg, spot, hip) {
+    const now = this.past[leg].at(-1), home = this.home[leg];
+    if (!home || !now || now[0] !== t || this.stood[leg] === null) return null;
+    const b = this.back[leg], behind = !!b && t - b[0] < BEHIND.TIME && Math.hypot(spot[2 * leg] - b[1], spot[2 * leg + 1] - b[2]) < BEHIND.NEAR;
+    const front = behind ? 0 : this.ahead(now), since = (this.homeT[leg] ??= t);
+    let trip = this.trips[leg];
+    if (front) {
+      // over: this movement was a kick already, or the foot did not rest at its place before
+      const over = t - since < 0.12 || t - this.lastKick < 0.6 || (this.kicked?.leg === leg && t - this.lastKick < 1.5 && since < this.lastKick + 0.05);
+      trip = this.trips[leg] ??= { from: this.past[leg].at(-2)?.[0] ?? t, most: 0, x: 0, flat: 0, deep: 0, over };
+      this.homeT[leg] = t;
+    }
+    if (!trip) return null;
+    if (!front) this.trips[leg] = null;                 // it is back at its place
+    if (trip.over || t - trip.from > WAY.LONGEST) return null;
+    for (const [when, deep, flat] of this.tops[leg]) if (when >= trip.from - 0.25) { trip.flat = Math.max(trip.flat, flat); trip.deep = Math.max(trip.deep, deep); }
+    if (front > trip.most) { trip.most = front; trip.x = spot[2 * leg] - home[0]; }
+    const sw = { leg, foot: leg, t0: trip.from, speed: trip.flat, deep: trip.deep, most: trip.most, soft: true };
+    if (this.swung(leg) ? front < trip.most - 0.02 : front > WAY.TURNS * trip.most) return null;
+    const no = this.stands(1 - leg, trip.from, STANDS.SHORT) ? this.missing((trip.flat + trip.deep) / 2, trip.most, sw) : ['Step ignored: the other foot or the hips moved too', STILL];
+    if (no) {
+      if (!front) push(this.events, { t, kind: 'back', text: no[0], tip: no[1] }, 12);
+      return null;
+    }
+    const hips = this.hips.filter(p => t - p[0] < 1.5).map(p => p[1]), mid = hips.length ? median(hips) : hip;
+    return this.fire(t, Object.assign(sw, { above: trip.x - (hip - mid), at: t - 0.05, home, mid }));
+  }
+
+  // What is missing for a kick? null when it is one, otherwise the reason and a tip. way: metres past its place.
+  missing(speed, way, sw) {
+    const v = speed * this.help, foot = sw.foot ?? sw.leg, late = sw.behind || sw.back;
+    if (v >= RULES.SURE && !sw.back) return null;
+    const left = this.nearT[foot] > this.lastT - 0.02 ? this.lastT - 0.1 : this.nearT[foot];      // when it left its place
+    if (!this.stands(1 - foot, sw.soft ? sw.t0 : Math.min(sw.t0, left), v > STANDS.FASTER ? STANDS.SHORT : STANDS.REST)) {
+      if (v < (late ? WALKS.BEHIND : sw.above === undefined ? WALKS.FRONT : WALKS.ABOVE) || (late && v < WALKS.FAST && this.still.at(-1)[3] > WALKS.HIPS)) return ['Step ignored: the other foot or the hips moved too', STILL];
+    } else if (v < RULES.LEAST) return ['No kick: the foot was too slow', FORWARD];
+    const { SLOW, QUICK } = WAY.AFTER_SWING, need = v > SLOW[0] && this.swung(foot) ? between(v, SLOW, QUICK) / this.help : this.far(speed);
+    return way >= need ? null : [`No kick: the foot went only ${(100 * way).toFixed(0)} cm forward, needs ${Math.ceil(100 * need)}`, FURTHER];
+  }
+
+  // Did the player stand on this foot when the other one left its place? from: when that was, rest: how long before.
+  stands(foot, from, rest) {
+    let known = false;
+    for (const [t, ...away] of this.still) {
+      if (t < from - rest) { known = true; continue; }
+      const later = t > from ? 1 : 0;
+      if (away[foot] > STANDS.FOOT[later] || away[2] > STANDS.HIPS[later]) return false;
+    }
+    return known;
+  }
+
+  // Did this foot go back first?
+  swung(foot) { return this.past[foot].some(([t, , down, front]) => this.lastT - t < 1.2 && Math.max(-down, -front) > WAY.AFTER_SWING.BACK); }
+
   // Which foot really leaves its place? Seen from above the kicking foot is the lower one.
   // way: its highest point, and how far to the side it goes from there.
   whoMoves(spot) {
@@ -390,17 +495,23 @@ export class KickDetector {
       this.hips = [];
       this.hipHome = this.move = null;
     }
-    const list = this.feet.filter(f => t - f[0] <= Math.max(0.2, 1.9 * this.gap));
-    if (list.length < 3 && !(this.gap > 0.1 && list.length > 1)) return;
+    const rests = (leg, time) => {                      // did this foot stay at one place for so many seconds?
+      const list = this.feet.filter(f => t - f[0] <= Math.max(time, 2.2 * this.gap));
+      return list.length > 2 && list.every(f => Math.hypot(f[1 + 2 * leg] - spot[2 * leg], f[2 + 2 * leg] - spot[2 * leg + 1]) < CALM.MOVE);
+    };
     for (const leg of [0, 1]) {
       const x = spot[2 * leg], y = spot[2 * leg + 1], home = this.home[leg];
-      if (this.move?.leg === leg || (!this.armed && this.kicked.leg === leg && this.lift[leg] > this.kicked.up)) continue;      // up in the air
-      if (!list.every(f => Math.hypot(f[1 + 2 * leg] - x, f[2 + 2 * leg] - y) < CALM.MOVE)) continue;
+      if (!this.armed && this.kicked.leg === leg && this.lift[leg] > this.kicked.up) continue;      // up in the air
+      // a slow foot also stops for a moment in front. Only when it stays there longer it stands
+      const busy = this.move?.leg === leg || (this.kicked?.leg === leg && t - this.lastKick < 0.9);
+      if (!rests(leg, busy ? 0.5 : 0.21)) continue;
+      if (this.move?.leg === leg) this.move = null;                              // that was a step
       if (home && Math.hypot(home[0] - x, home[1] - y) > 0.1) this.hips = [];
       this.home[leg] = [x, y, t];
     }
     const away = this.away(spot);
     away.forEach((a, leg) => { if (a < 0.12) this.nearT[leg] = t; });
+    keep(this.still, [t, ...away, this.hipHome ? Math.hypot(hip[0] - this.hipHome[0], hip[1] - this.hipHome[1]) : 0], 3);
     if (this.move || away.some(a => a > 0.1)) return;
     this.hipHome = hip;
     push(this.hips, [t, hip[0]], 60);
@@ -454,7 +565,7 @@ export class KickDetector {
     const body = Math.hypot(over > 0 ? Math.max(0, over - room) : over, hip[1] - m.hip[1]);
     m.body = Math.max(m.body, body);
 
-    const speed = m.drop * this.sensitivity;
+    const speed = m.drop * this.help;
     m.sure = speed > ABOVE.SPEED && body < ABOVE.BODY && down > ABOVE.DOWN && m.up > ABOVE.UP;
     if (speed > ABOVE.SPEED && body < ABOVE.BODY) {
       if (down > ABOVE.DOWN) return kick(m.low.x);
@@ -476,8 +587,6 @@ export class KickDetector {
     }
     return Math.hypot(picture, front);
   }
-
-  soft(speed) { return `No kick: the leg moved only a little, ${(speed / 2).toFixed(1)} m/s. A kick needs ${(this.least / 2).toFixed(1)}`; }
 
   noKick(t, text, tip = FORWARD) {
     this.maybe = null;
@@ -506,19 +615,18 @@ export class KickDetector {
   fire(t, sw) {
     sw.deep = Math.max(this.deep[sw.leg], ...this.tops[sw.leg].filter(v => v[0] >= Math.min(sw.t0, t - 0.2) - 0.05).map(v => v[1]));
     const speed = (sw.speed + sw.deep) / 2;            // the picture and the depth: the middle is nearest to the truth
-    if (sw.behind ? Math.max(sw.speed, sw.deep) < RULES.BACK / this.sensitivity : speed < this.least) {      // only a light movement
-      if (sw.move) return null;                        // it can still get faster
-      return this.maybe ? this.noKick(t, this.soft(speed), HARDER) : null;
-    }
-    // back: the foot is at its place again, so now we know how far it went
-    if ((speed < RULES.SURE / this.sensitivity || sw.back) && this.pastPlace(sw.foot ?? sw.leg, t, sw.topAt) < RULES.PAST / this.sensitivity) return sw.back ? this.noKick(t, 'No kick: the foot did not go forward') : null;
-    this.drop();
+    const no = this.missing(speed, sw.soft ? sw.most : this.pastPlace(sw.foot ?? sw.leg, t, sw.topAt), sw);
+    if (no) return !sw.move && !sw.soft && this.maybe ? this.noKick(t, ...no) : null;      // a foot on its way can still get faster and go further
+    this.close();
+    this.maybe = this.move = null;
+    for (const trip of this.trips) if (trip) trip.over = true;
     this.armed = false;
+    this.soft = !!sw.soft;
     this.lastKick = t;
-    this.kicked = { leg: sw.leg, up: sw.above === undefined ? sw.lift / 2 : 0.6 };
+    this.kicked = { leg: sw.leg, up: sw.soft ? 0.15 : sw.above === undefined ? sw.lift / 2 : 0.6 };
     if (this.tries[sw.leg]) this.tries[sw.leg].kick = true;
     push(this.events, { t, kind: 'kick', text: `Kick with the ${LEG_NAME[sw.leg]} leg` }, 12);
-    const kick = { t, at: sw.at ?? t, leg: sw.leg, power: 0, sure: false };
+    const kick = { t, at: sw.at ?? t, leg: sw.leg, power: 0, sure: false, soft: this.soft };
     this.open = { kick, sw, t0: t };
     this.aim(kick, sw);
     return kick;
@@ -534,8 +642,9 @@ export class KickDetector {
   }
 
   // Until the foot is at its highest point (or lowest, seen from above) its direction gets clearer with every picture.
+  // A kick that began softly gets harder as long as the foot gets faster.
   follow(t, spot, hip, dxs, flat) {
-    const { kick, sw, t0 } = this.open, m = sw.move;
+    const { kick, sw, t0 } = this.open, m = sw.move, deep = sw.deep;
     let done = t - t0 >= RULES.MAX_WAIT;
     sw.deep = Math.max(sw.deep, this.deep[sw.leg]);
     if (sw.above === undefined) {
@@ -553,6 +662,12 @@ export class KickDetector {
       const [, x, y, when] = sw.last ?? [0, ...p, t], dt = t - when;
       if (dt > 0.03) sw.speed = Math.max(sw.speed, Math.hypot(p[0] - x, p[1] - y) / dt);
       sw.last = [0, ...p, t];
+    } else if (sw.soft) {                              // it can still become a hard kick
+      const now = this.past[sw.leg].at(-1), front = now[0] === t ? this.ahead(now) : 0, faster = (flat[sw.leg] + this.deep[sw.leg]) / 2 > 1.25 * (sw.speed + deep) / 2;
+      done = t - t0 >= RULES.SOFT_WAIT || (t - t0 > 0.1 && front < 0.75 * sw.most);
+      if (faster) kick.at = Math.max(kick.at, t - 0.06);
+      sw.speed = Math.max(sw.speed, flat[sw.leg]);
+      if (front > sw.most) { sw.most = front; sw.above = spot[2 * sw.leg] - sw.home[0] - (hip - sw.mid); }
     } else done = true;
     this.aim(kick, sw);
     if (done) this.close();
@@ -576,10 +691,10 @@ export class KickDetector {
       const [text, tip] = tr.early ? ['Not ready yet: stand still for a moment first', 'Stand still for a moment, then kick']
         : tr.late ? ['Too soon after the last kick']
         : back ? ['Backswing ignored: foot was behind the knee', FORWARD]
-        : tr.lift < needLift ? [`No kick: foot only ${(tr.lift * 50).toFixed(0)} cm up, needs ${(needLift * 50).toFixed(0)}`, 'Kick a little higher']
+        : tr.lift < needLift ? [`No kick: foot only ${(tr.lift * 50).toFixed(0)} cm up, needs ${(needLift * 50).toFixed(0)}`, FURTHER]
         : !tr.front ? [`No kick: knee only ${(Math.max(0, tr.knee) * 100).toFixed(0)} cm in front, needs ${RULES.KNEE_FRONT * 100}`, FORWARD]
-        : tr.speed < this.least ? [this.soft(tr.speed), HARDER]
-        : ['No kick: the four rules were not true together', 'Kick a little faster'];
+        : tr.speed < this.least ? ['No kick: the foot was too slow', FORWARD]
+        : ['No kick: the foot was not up and in front at the same time', FORWARD];
       push(this.events, { t, kind: back && !tr.early && !tr.late ? 'back' : 'no', text, tip }, 12);
     }
   }

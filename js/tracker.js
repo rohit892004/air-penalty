@@ -477,8 +477,8 @@ export class Tracker {
       `# Air Penalty tracking report, ${new Date().toISOString().slice(0, 16)}. Only numbers, no pictures.`,
       `# ${navigator.userAgent}`,
       `# camera ${this.cameraName ?? ''}, ${v ? `${v.w}x${v.h}` : ''}, ${this.fps.toFixed(1)} pictures/s, MediaPipe ${this.delegate} ${this.ms.toFixed(0)} ms, delay ${this.delay.toFixed(0)} ms, light ${this.light.toFixed(0)}${this.dark ? ' (made brighter)' : ''}, turned ${this.turn * 90} degrees`,
-      `# sensitivity ${d.sensitivity.toFixed(1)}, a kick needs lift ${lift.toFixed(2)}, speed ${speed.toFixed(2)}, knee ${RULES.KNEE_FRONT}, shin below ${RULES.SHIN_BACK}`,
-      'time,state,right_lift,right_knee,right_shin,right_speed,left_lift,left_knee,left_shin,left_speed,right_foot_sure,left_foot_sure,torso_px,tilt,event',
+      `# sensitivity ${d.sensitivity.toFixed(1)} x ${d.ease}. A soft kick needs speed ${d.least.toFixed(2)} and front ${d.far(0).toFixed(2)}, a high one lift ${lift.toFixed(2)}, speed ${speed.toFixed(2)}, knee ${RULES.KNEE_FRONT}, shin below ${RULES.SHIN_BACK}`,
+      'time,state,right_lift,right_knee,right_shin,right_speed,left_lift,left_knee,left_shin,left_speed,right_foot_sure,left_foot_sure,torso_px,tilt,right_front,left_front,event',
       ...d.log.map(r => [(r[0] - d.log[0][0]).toFixed(3), r[1], ...r.slice(2).map(n => n.toFixed(3)), (events.get(r[0]) ?? '').replaceAll(',', '')].join(',')),
     ].join('\n');
   }

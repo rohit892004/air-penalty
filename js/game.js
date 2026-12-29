@@ -3,7 +3,7 @@
 // With music the targets come on the beat: those rules are in beat.js.
 
 import { BALL_R, GOAL_H, GOAL_W, clamp, rnd } from './pitch.js';
-import { BOARD_Z, Ball, ROLLS, flightTime, partOfWay, speedOf } from './ball.js';
+import { BOARD_Z, Ball, flightTime, partOfWay, speedOf } from './ball.js';
 import { HX, KEEPER_Z, Keeper, TOUCH } from './keeper.js';
 import { Beat, REACH } from './beat.js';
 
@@ -153,7 +153,7 @@ export class Game {
     this.aim(b);
     this.balls.push(b);
     this.strike = { power: kick.power, t: 0 };
-    this.sound('kick', { gain: .5 + .5 * kick.power, rate: rnd.uniform(.94, 1.04) * (1.08 - .14 * kick.power) });
+    this.boot(b.heard = kick.power);
     this.lastShot = { raw: b.raw, goal: b.goal, age: 0 };
     return b;
   }
@@ -181,7 +181,6 @@ export class Game {
       const d = y === null ? Math.abs(x - t.x) : Math.hypot(x - t.x, .55 * (y - t.y));
       if (d < best) { aim = t; best = d; }
     }
-    if (b.speed < ROLLS) aim = null;                           // too weak, it stays on the grass
     b.aim = aim;
     if (!aim) { b.goal = b.raw; return; }
     aim.locked = true;
@@ -189,18 +188,14 @@ export class Game {
     b.goal = [aim.x + (b.raw[0] - aim.x) * k, aim.y + (b.raw[1] - aim.y) * k];
   }
 
-  // Now the kick is clear. The goalkeeper sees it, and a weak ball falls on the grass and rolls.
+  // Now the kick is clear, and the goalkeeper sees it.
   settle(b) {
     b.fixed = true;
     this.fastest = Math.max(this.fastest, b.speed);
     if (this.strike && this.strike.t < .2) this.strike.power = b.by.power;
-    if (b.speed >= ROLLS) return;
-    const v = b.speed;
-    b.rolls = true;
-    b.loose([(b.raw[0] - b.p[0]) * v / 14, Math.min(1, b.v[1]), v], false, 6);
-    const after = b.arrives(KEEPER_Z);
-    if (this.keeperOn && after !== null) this.keeper.shot(b.p[0] + b.v[0] * after * .8, BALL_R, after, { quick: !!this.beat });
   }
+
+  boot(power) { this.sound('kick', { gain: .5 + .5 * power, rate: rnd.uniform(.94, 1.04) * (1.08 - .14 * power) }); }
 
   kmh(b) { return `${Math.round(b.speed * 3.6)} km/h`; }
 
@@ -348,32 +343,13 @@ export class Game {
       const [x, y] = this.keeper.palms(), f = Math.min(1, b.t / .12);
       b.p = [b.p[0] + (x - b.p[0]) * f, b.p[1] + (Math.max(BALL_R * .8, y) - b.p[1]) * f, KEEPER_Z - .04];
     } else {
-      const z = b.p[2], hit = b.roll(dt);
+      const hit = b.roll(dt);
       if (hit === 'net') { this.netHit = [b.p[0], b.p[1], 0, clamp(b.speed / 24, .35, 1.3)]; if (!this.beat || !b.sung) this.sound('net', { gain: .7 + .6 * Math.min(1, b.speed / 28) }); }
       else if (hit === 'board') this.sound('post', { gain: .35, rate: .6 });
-      if (b.rolls && !b.passed) this.weak(b, z);
       if (b.p[2] > BOARD_Z + .5) b.life = Math.min(b.life, b.t + .35);         // it is gone, over the board
     }
     b.trail = [];
     if (b.t > b.life) b.state = 'gone';
-  }
-
-  // A weak ball rolls over the grass.
-  weak(b, z) {
-    if (this.keeperOn && z < KEEPER_Z && b.p[2] >= KEEPER_Z) {
-      const [part, gap] = this.keeper.touches(b.p[0], b.p[1]);
-      if (gap < TOUCH + .12) { b.passed = true; b.p[2] = KEEPER_Z; return this.save(b, part || 'gloves', 0); }
-    }
-    if (b.p[2] > KEEPER_Z + .4) {                              // slowly over the line
-      b.passed = true;
-      b.inside = Math.abs(b.p[0]) < GOAL_W / 2;
-      b.life = b.t + 1.6;
-    } else if (Math.hypot(b.v[0], b.v[2]) < .15) {             // it lies on the grass
-      b.passed = true;
-      b.life = b.t + .7;
-      this.pops.push({ x: b.p[0], y: b.p[1] + .7, z: b.p[2], text: this.kmh(b), t: 0, kind: 'weak' });
-    }
-    if (b.passed) this.streak = 0;
   }
 
   fly(b, dt) {
@@ -382,8 +358,11 @@ export class Game {
     if (!b.fixed) {                                            // strength and direction can still get better
       this.aim(b);
       this.lastShot = { raw: b.raw, goal: b.goal, age: 0 };
-      if (kick.sure || b.t > .14) this.settle(b);
-      if (b.state !== 'fly') return;
+      if (kick.power > b.heard + .3) {                         // it began softly and became a hard kick
+        this.strike = { power: kick.power, t: 0 };
+        this.boot(b.heard = kick.power);
+      }
+      if (kick.sure || b.t > (kick.soft ? .36 : .14)) this.settle(b);
     }
     // He sees the kick when its direction is clear. That costs no time: he reacts to the moment when the ball left.
     const [x, y, way] = b.passes(KEEPER_Z, b.goal, b.time), after = Math.max(0, way - b.late);
