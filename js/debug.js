@@ -1,6 +1,6 @@
 // debug.js - see everything the game sees.
 //
-// The body tracking test: camera picture with your skeleton, how far, how fast and how high each foot is, a live graph, a side view,
+// The body tracking test: camera picture with your skeleton, the four kick rules, a live graph, a side view,
 // a check of every part, and a tip if something is wrong. The small panel shows the most important parts while you play.
 
 import { speedOf } from './ball.js';
@@ -14,14 +14,12 @@ const STATE = { learning: ['Stand still for a moment', WARN], ready: ['Ready to 
 const SECONDS = 6;                                   // width of the graph
 const FONT = '700 {}px "Barlow Condensed", "Arial Narrow", sans-serif';
 
-// name, number to show, factor to a normal unit, limit, text, value of a full bar. A soft kick needs only the first two.
-// The faster the foot, the less far it must go: the limit here is for a slow one.
-const cm = v => `${v.toFixed(0)} cm`;
-const rows = d => [
-  ['Foot forward', 'front', 100, (d?.far(0) ?? 0) * 100, cm, 45],
-  ['Foot speed', 'speed', .5, (d?.least ?? 0) * .5, v => `${v.toFixed(1)} m/s`, 7],
-  ['Foot up', 'lift', 50, (d?.needs()[0] ?? 0) * 50, cm, 60],
-  ['Knee in front', 'knee', 100, RULES.KNEE_FRONT * 100, cm, 50],
+// name, number to show, factor to a normal unit, limit, must it be bigger?, text, value of a full bar
+const rows = (lift, speed) => [
+  ['Foot up', 'lift', 50, lift * 50, true, v => `${v.toFixed(0)} cm`, 60],
+  ['Knee in front', 'knee', 100, RULES.KNEE_FRONT * 100, true, v => `${v.toFixed(0)} cm`, 50],
+  ['Foot behind knee', 'shin', 100, RULES.SHIN_BACK * 100, false, v => `${v.toFixed(0)} cm`, 40],
+  ['Foot speed', 'speed', .5, speed * .5, true, v => `${v.toFixed(1)} m/s`, 7],
 ];
 
 // This browser and system, for example "Chrome 126, Android".
@@ -63,8 +61,8 @@ export class Debug {
     this.count = 0;
     this.flash = 0;
     this.gameFps = 60;
-    $('t-rules').innerHTML = rows().map(([name]) => `<tr><td>${name}</td><td></td>${'<td class="bar"><div><i></i><u></u></div></td><td class="val"></td>'.repeat(2)}</tr>`).join('');
-    $('m-rules').innerHTML = rows().map(([name]) => `<tr><td>${name}</td><td></td></tr>`).join('');
+    $('t-rules').innerHTML = rows(0, 0).map(([name]) => `<tr><td>${name}</td><td></td>${'<td class="bar"><div><i></i><u></u></div></td><td class="val"></td>'.repeat(2)}</tr>`).join('');
+    $('m-rules').innerHTML = rows(0, 0).map(([name]) => `<tr><td>${name}</td><td></td></tr>`).join('');
     $('t-checks').innerHTML = ['Camera', 'Body tracking', 'Body', 'Feet', 'Distance', 'Light', 'Sound', 'Game speed'].map(n => `<div><dt>${n}</dt><dd>-</dd></div>`).join('');
   }
 
@@ -159,15 +157,15 @@ export class Debug {
   }
 
   rules() {
-    const tr = this.tracker, d = tr.detector, list = rows(d);
+    const tr = this.tracker, d = tr.detector, list = rows(d.needs()[0], d.least);
     [...$('t-rules').rows].forEach((row, i) => {
-      const [, key, unit, need, fmt, full] = list[i];
-      setText(row.cells[1], `over ${fmt(need)}`);
+      const [, key, unit, need, bigger, fmt, full] = list[i];
+      setText(row.cells[1], (bigger ? 'over ' : 'under ') + fmt(need));
       for (const leg of [0, 1]) {
         const v = d.now[leg][key] * unit, ok = d.now[leg].ok[i] && this.live && tr.bodySeen, [bar, val] = [row.cells[2 + leg * 2], row.cells[3 + leg * 2]];
         const [fill, mark] = bar.firstChild.children;
         fill.style.transform = `scaleX(${clamp(v / full, 0, 1)})`;
-        fill.style.background = ok ? GOOD : LEG[leg];
+        fill.style.background = ok ? GOOD : bigger ? LEG[leg] : BAD;
         mark.style.left = `${need / full * 100}%`;
         setText(val, fmt(Math.max(0, v)));
         val.className = `val ${ok ? 'yes' : 'no'}`;
@@ -203,8 +201,8 @@ export class Debug {
     const dot = (i, r, col) => { for (const [k, c] of [[r + 1.3, INK], [r, col]]) { g.fillStyle = c; g.beginPath(); g.arc(...at(i), k, 0, 7); g.fill(); } };
     for (const i of [...SHOULDERS, ...HIPS, 13, 14, 15, 16, NOSE]) dot(i, t, '#fff');
     for (const leg of [0, 1]) {
-      dot(KNEES[leg], t * 1.7, now[leg].ok[3] ? GOOD : LEG[leg]);
-      dot(ANKLES[leg], t * 1.7, now[leg].ok[0] ? GOOD : LEG[leg]);
+      dot(KNEES[leg], t * 1.7, now[leg].ok[1] ? GOOD : LEG[leg]);
+      dot(ANKLES[leg], t * 1.7, now[leg].ok.every(Boolean) ? GOOD : LEG[leg]);
       if (!names || !this.tracker.feet[leg]) continue;
       const [x, y] = at(ANKLES[leg]), side = x >= at(ANKLES[1 - leg])[0] ? 1 : -1;
       write(g, LEG_NAME[leg], x + side * 14, y, 18, LEG[leg], side > 0 ? 'left' : 'right', true);
@@ -212,8 +210,8 @@ export class Debug {
   }
 
   graph() {
-    const p = pen($('t-graph')), d = this.tracker.detector, need = d.far(0), top = .5;         // metres
-    setText($('t-graph').previousElementSibling.querySelector('.limit'), `soft kick, ${cm(need * 100)}`);
+    const p = pen($('t-graph')), d = this.tracker.detector, need = d.needs()[0], top = 1.3;         // torsos, about 65 cm
+    setText($('t-graph').previousElementSibling.querySelector('.limit'), `kick line, ${(need * 50).toFixed(0)} cm`);
     if (!p) return;
     const { g, w, h } = p, y = v => h - 3 - clamp(v, 0, top) / top * (h - 8);
     g.fillStyle = '#15111c';
@@ -222,7 +220,7 @@ export class Debug {
     for (const e of d.events) if (end - e.t < SECONDS && e.kind !== 'back') { g.fillStyle = e.kind === 'kick' ? '#348452' : '#825c28'; g.fillRect(x(e.t) - 1, 0, 2, h); }
     g.fillStyle = '#7a7086';
     g.fillRect(0, y(need), w, 1.5);
-    if (log.length > 2) for (const [leg, col] of [[1, 15], [0, 14]]) {
+    if (log.length > 2) for (const [leg, col] of [[1, 6], [0, 2]]) {
       g.strokeStyle = LEG[leg];
       g.lineWidth = 2;
       g.lineJoin = 'round';
@@ -246,15 +244,15 @@ export class Debug {
     const bone = (a, b, z, col, t) => { g.strokeStyle = col; g.lineWidth = t; g.beginPath(); g.moveTo(...at(a, z)); g.lineTo(...at(b, z)); g.stroke(); };
     g.fillStyle = '#406c3e';
     g.fillRect(0, h - 9, w, 3);
-    const d = tr.detector, fx = cx + (((d.stood[0] ?? 0) + (d.stood[1] ?? 0)) / 2 + d.far(0)) * u;
+    const kx = cx + RULES.KNEE_FRONT * u;
     g.setLineDash([4, 5]);
     g.strokeStyle = '#968aa0';
     g.lineWidth = 1.5;
-    g.beginPath(); g.moveTo(fx, h * .4); g.lineTo(fx, h - 12); g.stroke();
+    g.beginPath(); g.moveTo(kx, h * .3); g.lineTo(kx, h - 12); g.stroke();
     g.setLineDash([]);
     const size = w < 200 ? 12.5 : 15;
-    write(g, 'foot must', fx + 6, h * .44, size, DIM);
-    write(g, 'pass this line', fx + 6, h * .44 + size + 1, size, DIM);
+    write(g, 'knee must', kx + 6, h * .34, size, DIM);
+    write(g, 'pass this line', kx + 6, h * .34 + size + 1, size, DIM);
     const s = u / 104;
     bone(hip, sho, hip[2], '#e2dce8', 7 * s);
     for (const [a, b] of [[11, 13], [13, 15], [12, 14], [14, 16]]) bone(P[a], P[b], hip[2], '#786e84', 3 * s);
@@ -262,12 +260,12 @@ export class Debug {
     g.fillStyle = '#e2dce8';
     g.beginPath(); g.arc(...at(head, hip[2]), .105 * u, 0, 7); g.fill();
     for (const leg of [1, 0]) {
-      const H = P[HIPS[leg]], K = P[KNEES[leg]], A = P[ANKLES[leg]], z = H[2];               // each leg is measured from its own hip
+      const H = P[HIPS[leg]], K = P[KNEES[leg]], A = P[ANKLES[leg]], z = H[2];               // each knee is measured from its own hip
       bone(H, K, z, LEG[leg], 5 * s);
       bone(K, A, z, LEG[leg], 5 * s);
       bone(A, P[ANKLES[leg] + 4], z, LEG[leg], 4 * s);
-      g.fillStyle = d.now[leg].ok[0] ? GOOD : '#fff';
-      g.beginPath(); g.arc(...at(A, z), 5.5 * s, 0, 7); g.fill();
+      g.fillStyle = tr.detector.now[leg].ok[1] ? GOOD : '#fff';
+      g.beginPath(); g.arc(...at(K, z), 5.5 * s, 0, 7); g.fill();
     }
   }
 
@@ -330,10 +328,10 @@ export class Debug {
     $('m-rules').parentElement.hidden = !live;
     if (live) {
       this.picture($('m-cam'));
-      const list = rows(d);
+      const list = rows(d.needs()[0], d.least);
       [...$('m-rules').rows].forEach((row, i) => {
-        const [, key, unit, need, fmt] = list[i], v = Math.max(0, m[key] * unit);
-        setText(row.cells[1], `${fmt(v).split(' ')[0]} / ${fmt(need)}`);
+        const [, key, unit, need, bigger, fmt] = list[i], v = Math.max(0, m[key] * unit);
+        setText(row.cells[1], `${fmt(v).split(' ')[0]}${bigger ? ' / ' : ', max '}${fmt(need)}`);
         row.cells[1].className = m.ok[i] && tr.bodySeen ? 'yes' : 'no';
       });
     }

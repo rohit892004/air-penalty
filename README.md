@@ -1,6 +1,6 @@
 # Air Penalty
 
-Kick the air and score on the screen. The camera sees your leg, the ball flies at the goal, and a goalkeeper tries to save it. A soft kick gives a slow ball, a hard kick a fast one. With music you kick on the beat, like in a rhythm game.
+Kick the air and score on the screen. The camera sees your leg, the ball flies at the goal, and a goalkeeper tries to save it. The harder you kick, the faster the ball. With music you kick on the beat, like in a rhythm game.
 
 **Play it: https://air-penalty.vercel.app**
 
@@ -19,7 +19,7 @@ No camera? Press **Play with mouse** (or touch) and click the targets.
 | Space | start |
 | D | body tracking test, press again for a small debug view while you play, press again for off |
 | B | music: Overdrive, Hyperspeed, Neon Rush, Night Drift or off |
-| K, L | goalkeeper on or off, level easy, normal or hard. On easy very soft kicks count too |
+| K, L | goalkeeper on or off, level easy, normal or hard |
 | + and − | kicks are not noticed: press +. Kicks happen by themselves: press − |
 | C | camera on, or next camera |
 | M, F, Esc | sound, full screen, back |
@@ -28,15 +28,11 @@ No camera? Press **Play with mouse** (or touch) and click the targets.
 
 | Your foot | The ball |
 | --- | --- |
-| slow and soft, about 1 m/s | about 50 km/h |
-| 2.5 m/s | about 70 km/h |
-| 4 m/s | about 90 km/h |
-| 6 m/s | about 110 km/h |
+| slower than 2.5 m/s, or it does not go forward | nothing happens. That was only a light movement of the leg |
+| 4 m/s | about 75 km/h |
+| 6 m/s | about 100 km/h |
 | 7.5 m/s and faster | about 120 km/h |
 
-- Nobody has to kick hard. Stand on one foot and swing the other one forward, about as far as your own foot is long. That is enough.
-- A leg that trembles, or a normal step, should not give a ball. Because soft kicks count, it can still happen now and then. If it happens often, press **−** or choose level hard.
-- Children and older players: choose **Level: easy**. Then even softer kicks count, and the goalkeeper is slower. Hold on to a chair or to somebody if you do not stand safely.
 - The ball goes where you kick: to the left, to the right or straight ahead.
 - A soft shot gives the goalkeeper more time. A hard one next to the post is difficult for him.
 - It flies like a real ball: it drops, it bends a little, it comes back from the post, and the net catches it.
@@ -64,8 +60,7 @@ Press **Test body tracking**. It shows your body points, the picture speed, the 
 
 - Head and feet must both be in the picture. Step back or tilt the camera.
 - The game makes a dark picture brighter by itself, but a lamp in front of you is still better.
-- Stand still on one foot and swing the other one to the front, past its place. The test shows how far it went and how far it must go. A slow foot must go a little further than a quick one. If a good kick still does not count, press **+**.
-- A webcam at the height of your chest or higher sees soft kicks much better than one near the floor.
+- The kick must be quick. Lifting a leg slowly or moving it a little does not count. **Kick harder!** on the screen means that the last tries were too soft. If a good kick still does not count, press **+**.
 - **Save report** writes the last 30 seconds as numbers to a file, without any picture. It helps to find the reason.
 
 ## On a big touch panel with a webcam
@@ -96,9 +91,8 @@ Then open the address it prints.
 | When to kick in a song, points, how exact PERFECT is | top of `js/beat.js` |
 | Songs: add one, or change the order | `SONGS` in `js/music.js` |
 | Goalkeeper speed for each level | `SKILL` in `js/keeper.js` |
-| How far and how fast a foot must go to count as a kick | `WAY` and `RULES.LEAST` in `js/kicks.js`: bigger numbers need stronger kicks |
-| How much softer a kick may be on each level | `SOFTER` in `js/main.js` |
-| How high a quick foot must be, and the rules for a camera that looks down | `RULES` and `ABOVE` in `js/kicks.js` |
+| How fast a foot must be to count as a kick, and how far it must go forward | `LEAST` and `PAST` in `js/kicks.js`: bigger numbers need harder kicks |
+| How high it must be, and the rules for a camera that looks down | `RULES` and `ABOVE` in `js/kicks.js` |
 | Speed of soft and hard shots | `SOFT` and `HARD` at the top of `js/ball.js` |
 | Colours and text size | top of `style.css` |
 

@@ -454,8 +454,9 @@ export class Scene {
     this.words('MISSED', x, up, 34, { big: true, alpha: a, shadow: 2 });
   }
 
-  pop({ x, y, text, speed, t, kind }) {
-    const [px, py] = pt(x, Math.min(y + 1 - Math.exp(-2.4 * t), 2.75), GOAL_Z), a = clamp(Math.min(t / .1, (1.25 - t) / .35), 0, 1);
+  pop({ x, y, z = GOAL_Z, text, speed, t, kind }) {
+    const [px, py] = pt(x, Math.min(y + (z < GOAL_Z ? .4 : 1) * (1 - Math.exp(-2.4 * t)), 2.75), z), a = clamp(Math.min(t / .1, (1.25 - t) / .35), 0, 1);
+    if (kind === 'weak') { this.words(text, px, py, 34, { big: true, alpha: a, shadow: 2 }); this.words('Kick harder', px, py + 34, 28, { alpha: a, shadow: 2 }); return; }
     const word = text.length > 4;                                  // "SAVED!" is bigger than "+13"
     this.blob(kind, px, py, (word ? 250 : 104) * easeOutBack(t / .22), a);
     this.words(text, px, py, word ? 58 : 42, { big: true, alpha: a, shadow: word ? 3 : 0 });

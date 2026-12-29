@@ -6,13 +6,12 @@
 
 import { GOAL_Z, CX, CY, F, clamp, mix, rnd } from './pitch.js';
 
-// level: reaction time (s), how much it varies, hand speed (m/s), chance to dive the wrong way, and how long before
-// a slow ball arrives he dives at the earliest (s). So a soft kick has a fair chance too
-export const SKILL = { easy: [.34, .05, 2.5, .28, .32], normal: [.28, .05, 2.8, .18, .38], hard: [.22, .04, 3.6, .09, .48] };
+// level: reaction time (s), how much it varies, hand speed (m/s), chance to dive the wrong way
+export const SKILL = { easy: [.34, .05, 2.5, .28], normal: [.28, .05, 2.8, .18], hard: [.22, .04, 3.6, .09] };
 export const PATROL = 0.85;                        // metres he walks to each side
 export const FALL = .24, DOWN = .07, UP = .37;     // seconds to hit the grass, lie there, and stand up again
 const QUICK = .6;                                  // with music the kicks come faster, so he stands up in this part of the time
-const LATE = .3;                                   // the same with music, for all levels
+const LATE = .3;                                   // seconds before the ball arrives
 export const TOUCH = 0.13;                         // how close (m) the ball must come to a glove or limb
 export const KEEPER_Z = GOAL_Z - 0.35;             // he stands just in front of the goal line
 
@@ -145,9 +144,9 @@ export class Keeper {
   // A ball was kicked. It reaches his line at (x, y) after `contact` seconds.
   // seen: how long it flies already. beaten: he must not get it (a kick on the beat). quick: he stands up faster.
   shot(x, y, contact, { seen = 0, beaten = false, quick = false } = {}) {
-    const [mean, spread, speed, wrong, late] = SKILL[this.level];
+    const [mean, spread, speed, wrong] = SKILL[this.level];
     this.react = Math.max(.04, Math.max(.08, rnd.gauss(mean, spread)) - seen) + .5 * this.busy();
-    this.react = Math.max(this.react, contact - (quick ? LATE : late));
+    if (quick) this.react = Math.max(this.react, contact - LATE);                // with music the ball can fly longer, but he dives as late as ever
     this.pace = quick ? QUICK : 1;
     this.contact = contact;
     const fooled = rnd.next() < (beaten ? .6 : wrong) && Math.abs(x - this.x) > .5;
@@ -170,8 +169,8 @@ export class Keeper {
 
   // How far he usually gets for a ball that needs `contact` seconds.
   reach(contact) {
-    const [mean, , speed, , late] = SKILL[this.level];
-    return .22 + speed * clamp(contact - mean, 0, late) + TOUCH + .10;
+    const [mean, , speed] = SKILL[this.level];
+    return .22 + speed * Math.max(0, contact - mean) + TOUCH + .10;
   }
 
   update(dt, ball = null, active = true, beat = null) {

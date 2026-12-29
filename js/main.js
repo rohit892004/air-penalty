@@ -46,9 +46,6 @@ const scene = new Scene($('scene'));
 const debug = new Debug(game, tracker, sound);
 let debugMode = 0;                                   // 0 off, 1 body tracking test, 2 small panel while playing
 const live = () => tracker.running && tracker.ready;
-const SOFTER = { easy: 1.3, normal: 1.1, hard: .9 };   // bigger numbers: softer kicks count. Easy is for children and older players
-const fitLevel = () => { tracker.detector.ease = SOFTER[game.level]; };
-fitLevel();
 tracker.quiet = () => game.state !== 'play' && game.state !== 'count';
 
 // ------------------------------------------------------------------ start screen
@@ -171,12 +168,7 @@ function setSensitivity(step) {
 const playing = () => game.state === 'count' || game.state === 'play';
 const settings = {
   keeper() { if (playing()) return say('You can change this after the round'); game.keeperOn = !game.keeperOn; game.keeper.reset(); say(`Goalkeeper ${game.keeperOn ? 'on' : 'off'}`); },
-  level() {
-    if (playing()) return say('You can change this after the round');
-    game.setLevel(LEVELS[(LEVELS.indexOf(game.level) + 1) % LEVELS.length]);
-    fitLevel();
-    say(`Level: ${game.level}${game.level === 'easy' ? '. Very soft kicks count too' : ''}`);
-  },
+  level() { if (playing()) return say('You can change this after the round'); game.setLevel(LEVELS[(LEVELS.indexOf(game.level) + 1) % LEVELS.length]); say(`Level: ${game.level}`); },
   sound() { say(`Sound ${sound.toggle() ? 'on' : 'off'}`); },
   music() {
     if (playing()) return say('You can change this after the round');

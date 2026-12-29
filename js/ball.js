@@ -1,11 +1,12 @@
-// ball.js - how the ball moves: rolling to the penalty spot, a shot, and what comes after the goal line.
+// ball.js - how the ball moves: rolling to the penalty spot, a shot, a weak ball on the grass, and what comes after the goal line.
 //
 // It is real physics with one exception: a shot is steered a little, so it arrives at the point that the rules in game.js want.
 
 import { BALL_R, GOAL_H, GOAL_W, GOAL_Z, SPOT_Z, clamp } from './pitch.js';
 
 // ====================================================== CHANGE THESE TO MAKE IT YOURS
-export const SOFT = 13, HARD = 34;       // speed of the softest and the hardest kick in metres per second (47 and 122 km/h)
+export const SOFT = 8, HARD = 34;        // speed of the softest and the hardest kick in metres per second (29 and 122 km/h)
+export const ROLLS = 12.5;               // a slower ball does not leave the grass
 // ====================================================================================
 
 const G = 9.8;                           // gravity
@@ -15,12 +16,12 @@ const FLAT = 1.12;                       // a shot is a little faster at the sta
 export const BOARD_Z = GOAL_Z + 2.7;     // the advertising board behind the goal
 const FEED = .40;                        // seconds until the next ball lies on the spot
 
-export const speedOf = power => SOFT + (HARD - SOFT) * power ** .8;
+export const speedOf = power => SOFT + (HARD - SOFT) * power ** .7;
 export const flightTime = speed => (GOAL_Z - SPOT_Z) / (AIR * speed);
 // Which part of the way is a ball at depth z?
 export const partOfWay = z => 1 - ((GOAL_Z - z) / (GOAL_Z - SPOT_Z)) ** (1 / FLAT);
 
-// ready -> fly -> loose or held by the goalkeeper -> gone.
+// ready -> fly -> loose or held by the goalkeeper -> gone. A weak kick goes from fly to loose at once: it rolls.
 export class Ball {
   // side: from which side it rolls to the spot, 0 when it lies there already
   constructor(side = 0) {
@@ -33,7 +34,7 @@ export class Ball {
     this.curl = 0;                       // it bends to the side like a real one, m/s every second
     this.spin = 0;
     this.trail = [];
-    this.inside = this.passed = this.netted = false;
+    this.inside = this.passed = this.netted = this.rolls = false;
     this.life = 2.4;                     // seconds until it disappears, when it is loose
   }
 
@@ -81,6 +82,12 @@ export class Ball {
     this.state = 'loose';
     this.t = 0;
     Object.assign(this, { v, inside, life });
+  }
+
+  // Seconds until a rolling ball comes to the depth z, or null when it stops before.
+  arrives(z) {
+    const v = this.v[2], way = z - this.p[2], root = v * v - 2 * GRASS * way;
+    return v <= 0 || root < 0 ? null : (v - Math.sqrt(root)) / GRASS;
   }
 
   // Returns 'net' or 'board' at the moment when it hits one of them.
